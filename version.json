@@ -1,0 +1,13 @@
+{
+  "version": "1.1.0",
+  "channel": "stable",
+  "released": "2026-04-10",
+  "changelog": [
+    "Canvas charts on Overview and Costs pages",
+    "Session search and filtering",
+    "Settings page with MCP config",
+    "Mobile responsive hamburger menu",
+    "Live activity feed with animations",
+    "Data export, seed, and clear tools"
+  ]
+}

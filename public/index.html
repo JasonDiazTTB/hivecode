@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>HiveCode — Dashboard</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/style.css">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' rx='20' fill='%23f59e0b'/><text x='50' y='72' text-anchor='middle' font-size='60' font-weight='bold' fill='%23000'>H</text></svg>">
+</head>
+<body>
+  <div class="app">
+    <!-- Mobile hamburger -->
+    <button class="hamburger" id="hamburger">
+      <span></span><span></span><span></span>
+    </button>
+    <div class="sidebar-overlay" id="sidebar-overlay"></div>
+
+    <!-- Sidebar -->
+    <aside class="sidebar">
+      <div class="sidebar-logo">
+        <div class="logo-icon">H</div>
+        <h1>HiveCode</h1>
+      </div>
+      <div class="sidebar-brand">by Zedox Development</div>
+
+      <div class="nav-section">Monitor</div>
+      <a class="nav-item active" data-page="overview" href="#">
+        <span class="icon">&#9632;</span> Overview
+      </a>
+      <a class="nav-item" data-page="sessions" href="#">
+        <span class="icon">&#9654;</span> Sessions
+      </a>
+      <a class="nav-item" data-page="tools" href="#">
+        <span class="icon">&#9881;</span> Tools
+      </a>
+      <a class="nav-item" data-page="files" href="#">
+        <span class="icon">&#9998;</span> Files
+      </a>
+      <a class="nav-item" data-page="costs" href="#">
+        <span class="icon">&#36;</span> Costs
+      </a>
+
+      <div class="nav-section">Live</div>
+      <a class="nav-item" data-page="feed" href="#">
+        <span class="icon">&#9889;</span> Activity Feed
+      </a>
+
+      <div class="nav-section">System</div>
+      <a class="nav-item" data-page="settings" href="#">
+        <span class="icon">&#9881;</span> Settings
+      </a>
+
+      <div class="sidebar-footer">
+        <div style="font-size:12px;color:var(--text-muted);margin-bottom:8px">
+          <span class="status-dot online live-pulse" id="ws-status"></span>
+          <span id="ws-label">Connected</span>
+        </div>
+        <div style="font-size:11px;color:var(--text-dim)" id="version-label">v1.1.0 — HiveCode</div>
+      </div>
+    </aside>
+
+    <!-- Main Content -->
+    <main class="main" id="main-content">
+      <!-- Rendered by JS -->
+    </main>
+  </div>
+
+  <script src="/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,19 @@
+{
+  "name": "hivecode",
+  "version": "1.1.0",
+  "description": "Real-time analytics dashboard for Claude Code — by Zedox Development",
+  "main": "src/server.js",
+  "scripts": {
+    "start": "node src/server.js",
+    "mcp": "node -e \"require('./src/mcp-server').runMcpStdio()\""
+  },
+  "keywords": ["claude-code", "mcp", "dashboard", "analytics", "developer-tools"],
+  "author": "Zedox Development",
+  "license": "MIT",
+  "type": "commonjs",
+  "dependencies": {
+    "better-sqlite3": "^12.8.0",
+    "express": "^5.2.1",
+    "ws": "^8.20.0"
+  }
+}
