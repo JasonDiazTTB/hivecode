@@ -107,10 +107,11 @@ function getFilters(query) {
 app.get('/api/stats', safeRoute((req, res) => {
   const { since, until, project } = getFilters(req.query);
   if (since || until || project) {
-    const totals = stmts.getTotalStatsFiltered.get(since, until, project);
+    const f = { since, until, project };
+    const totals = stmts.getTotalStatsFiltered.get(f);
     const active = stmts.getActiveSessions.all();
-    const recent = stmts.getSessionsFiltered.all(since, until, project, 8);
-    const tools = stmts.getTopToolsFiltered.all(since, until, project, 8);
+    const recent = stmts.getSessionsFiltered.all({ ...f, limit: 8 });
+    const tools = stmts.getTopToolsFiltered.all({ ...f, limit: 8 });
     res.json({ totals, active_sessions: active, recent_sessions: recent, top_tools: tools });
   } else {
     res.json(mcp.getStats());
@@ -122,7 +123,7 @@ app.get('/api/sessions', safeRoute((req, res) => {
   const limit = clampInt(req.query.limit, 1, 500, 50);
   const { since, until, project } = getFilters(req.query);
   if (since || until || project) {
-    const sessions = stmts.getSessionsFiltered.all(since, until, project, limit);
+    const sessions = stmts.getSessionsFiltered.all({ since, until, project, limit });
     res.json({ sessions });
   } else {
     const sessions = stmts.getRecentSessions.all(limit);
@@ -151,7 +152,7 @@ app.get('/api/tools', safeRoute((req, res) => {
   const limit = clampInt(req.query.limit, 1, 50, 20);
   const { since, until, project } = getFilters(req.query);
   if (since || until || project) {
-    const tools = stmts.getToolStatsFiltered.all(since, until, project, limit);
+    const tools = stmts.getToolStatsFiltered.all({ since, until, project, limit });
     res.json({ tools });
   } else {
     const tools = stmts.getToolStats.all(limit);
@@ -164,7 +165,7 @@ app.get('/api/files', safeRoute((req, res) => {
   const limit = clampInt(req.query.limit, 1, 500, 50);
   const { since, until, project } = getFilters(req.query);
   if (since || until || project) {
-    const files = stmts.getFileChangesFiltered.all(since, until, project, limit);
+    const files = stmts.getFileChangesFiltered.all({ since, until, project, limit });
     res.json({ files });
   } else {
     const files = stmts.getRecentFileChanges.all(limit);
@@ -177,7 +178,7 @@ app.get('/api/daily', safeRoute((req, res) => {
   const days = clampInt(req.query.days, 1, 365, 30);
   const since = new Date(Date.now() - days * 86400000).toISOString().split('T')[0];
   const { until } = getFilters(req.query);
-  const stats = stmts.getDailyStatsFiltered.all(since, until);
+  const stats = stmts.getDailyStatsFiltered.all({ since, until });
   res.json({ stats });
 }));
 

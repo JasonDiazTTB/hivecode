@@ -1251,7 +1251,7 @@
 
     // Orchestration API Key
     html += '<div class="card"><div class="card-header"><h3>Orchestration</h3></div><div class="settings-group">';
-    html += '<div class="settings-row"><div class="settings-label">API Key<div class="desc">Your hivecode.dev orchestration API key</div></div>';
+    html += '<div class="settings-row"><div class="settings-label">API Key<div class="desc">Your hive-code.dev orchestration API key</div></div>';
     html += '<input type="password" class="search-input" id="orch-key-input" placeholder="hcdev_..." style="min-width:280px;font-family:var(--mono);font-size:12px" onchange="window.setOrchKey(this.value)"></div>';
     html += '</div></div>';
 

@@ -1,8 +1,11 @@
 {
-  "version": "2.0.0",
+  "version": "2.1.0",
   "channel": "stable",
   "released": "2026-04-11",
   "changelog": [
+    "Cloud orchestration via hive-code.dev — multi-agent task execution from the dashboard",
+    "Security hardening — localhost-only binding, named SQL parameters, input validation",
+    "Fixed domain references (hivecode.dev → hive-code.dev)",
     "Dark/light theme toggle with full CSS custom properties",
     "Global time range filter (24h, 7d, 30d, 90d, all)",
     "Project filter across all pages",

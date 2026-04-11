@@ -227,12 +227,12 @@ AGENT PROMPTS BY ROLE: architect="Plan the implementation: file structure, data 
     },
     handler: async (args) => {
       const apiKey = stmts.getSetting ? (stmts.getSetting.get('orchestrate_api_key') || {}).value : null;
-      if (!apiKey) return { error: 'No orchestration API key configured. Go to HiveCode Dashboard > Settings and paste your API key in the Orchestration field. Get a key at https://hivecode.dev' };
+      if (!apiKey) return { error: 'No orchestration API key configured. Go to HiveCode Dashboard > Settings and paste your API key in the Orchestration field. Get a key at https://hive-code.dev' };
       try {
-        // Determine API endpoint — default to hivecode.dev, allow local override
+        // Determine API endpoint — default to hive-code.dev, allow local override
         const apiUrl = stmts.getSetting ? (stmts.getSetting.get('orchestrate_api_url') || {}).value : null;
         const useLocal = apiUrl && apiUrl.includes('127.0.0.1');
-        const hostname = useLocal ? '127.0.0.1' : 'hivecode.dev';
+        const hostname = useLocal ? '127.0.0.1' : 'hive-code.dev';
         const port = useLocal ? parseInt(apiUrl.split(':').pop()) || 3801 : 443;
         const proto = useLocal ? require('http') : require('https');
 

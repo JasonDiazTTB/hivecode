@@ -149,10 +149,10 @@ const stmts = {
 
   // ── Filtered Queries (time range + project) ─────────────────────────────
   getSessionsFiltered: db.prepare(`SELECT * FROM sessions
-    WHERE (?1 IS NULL OR started_at >= ?1)
-      AND (?2 IS NULL OR started_at <= ?2)
-      AND (?3 IS NULL OR working_dir = ?3)
-    ORDER BY started_at DESC LIMIT ?4`),
+    WHERE ($since IS NULL OR started_at >= $since)
+      AND ($until IS NULL OR started_at <= $until)
+      AND ($project IS NULL OR working_dir = $project)
+    ORDER BY started_at DESC LIMIT $limit`),
 
   getTotalStatsFiltered: db.prepare(`SELECT
     COUNT(*) as total_sessions,
@@ -161,9 +161,9 @@ const stmts = {
     COALESCE(SUM(tool_calls), 0) as total_tool_calls,
     COALESCE(SUM(files_changed), 0) as total_files_changed
     FROM sessions
-    WHERE (?1 IS NULL OR started_at >= ?1)
-      AND (?2 IS NULL OR started_at <= ?2)
-      AND (?3 IS NULL OR working_dir = ?3)`),
+    WHERE ($since IS NULL OR started_at >= $since)
+      AND ($until IS NULL OR started_at <= $until)
+      AND ($project IS NULL OR working_dir = $project)`),
 
   getToolStatsFiltered: db.prepare(`SELECT tool_name, COUNT(*) as count,
     SUM(CASE WHEN tc.success = 1 THEN 1 ELSE 0 END) as success_count,
@@ -172,30 +172,30 @@ const stmts = {
     ROUND(100.0 * SUM(CASE WHEN tc.success = 1 THEN 1 ELSE 0 END) / COUNT(*), 1) as success_rate
     FROM tool_calls tc
     JOIN sessions s ON tc.session_id = s.id
-    WHERE (?1 IS NULL OR tc.timestamp >= ?1)
-      AND (?2 IS NULL OR tc.timestamp <= ?2)
-      AND (?3 IS NULL OR s.working_dir = ?3)
-    GROUP BY tool_name ORDER BY count DESC LIMIT ?4`),
+    WHERE ($since IS NULL OR tc.timestamp >= $since)
+      AND ($until IS NULL OR tc.timestamp <= $until)
+      AND ($project IS NULL OR s.working_dir = $project)
+    GROUP BY tool_name ORDER BY count DESC LIMIT $limit`),
 
   getFileChangesFiltered: db.prepare(`SELECT fc.*, s.id as session_id
     FROM file_changes fc
     JOIN sessions s ON fc.session_id = s.id
-    WHERE (?1 IS NULL OR fc.timestamp >= ?1)
-      AND (?2 IS NULL OR fc.timestamp <= ?2)
-      AND (?3 IS NULL OR s.working_dir = ?3)
-    ORDER BY fc.timestamp DESC LIMIT ?4`),
+    WHERE ($since IS NULL OR fc.timestamp >= $since)
+      AND ($until IS NULL OR fc.timestamp <= $until)
+      AND ($project IS NULL OR s.working_dir = $project)
+    ORDER BY fc.timestamp DESC LIMIT $limit`),
 
   getDailyStatsFiltered: db.prepare(`SELECT * FROM daily_stats
-    WHERE date >= ?1 AND (?2 IS NULL OR date <= ?2)
+    WHERE date >= $since AND ($until IS NULL OR date <= $until)
     ORDER BY date DESC`),
 
   getTopToolsFiltered: db.prepare(`SELECT tool_name, COUNT(*) as count, AVG(tc.duration_ms) as avg_duration
     FROM tool_calls tc
     JOIN sessions s ON tc.session_id = s.id
-    WHERE (?1 IS NULL OR tc.timestamp >= ?1)
-      AND (?2 IS NULL OR tc.timestamp <= ?2)
-      AND (?3 IS NULL OR s.working_dir = ?3)
-    GROUP BY tool_name ORDER BY count DESC LIMIT ?4`),
+    WHERE ($since IS NULL OR tc.timestamp >= $since)
+      AND ($until IS NULL OR tc.timestamp <= $until)
+      AND ($project IS NULL OR s.working_dir = $project)
+    GROUP BY tool_name ORDER BY count DESC LIMIT $limit`),
 
   // ── Projects ────────────────────────────────────────────────────────────
   getDistinctProjects: db.prepare(`SELECT working_dir, COUNT(*) as session_count,
