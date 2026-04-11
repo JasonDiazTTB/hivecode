@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="description" content="HiveCode — A local-first dashboard for monitoring Claude Code sessions, tool usage, file changes, and token costs in real time.">
   <meta name="theme-color" content="#f59e0b">
-  <meta name="color-scheme" content="dark">
+  <meta name="color-scheme" content="dark light">
   <title>HiveCode — Dashboard</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
@@ -57,11 +57,14 @@
       </a>
 
       <div class="sidebar-footer">
-        <div style="font-size:12px;color:var(--text-muted);margin-bottom:8px">
-          <span class="status-dot online live-pulse" id="ws-status"></span>
-          <span id="ws-label">Connected</span>
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px">
+          <div style="font-size:12px;color:var(--text-muted)">
+            <span class="status-dot online live-pulse" id="ws-status"></span>
+            <span id="ws-label">Connected</span>
+          </div>
+          <button class="theme-toggle-btn" id="theme-toggle" onclick="window.toggleTheme()" title="Toggle theme">☀</button>
         </div>
-        <div style="font-size:11px;color:var(--text-dim)" id="version-label">v1.2.0 — HiveCode</div>
+        <div style="font-size:11px;color:var(--text-dim)" id="version-label">v2.0.0 — HiveCode</div>
       </div>
     </aside>
 

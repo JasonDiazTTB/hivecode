@@ -1,4 +1,4 @@
-/* HiveCode Dashboard v1.2 — by Zedox Development */
+/* HiveCode Dashboard v2.0 — by Zedox Development */
 (function () {
   'use strict';
 
@@ -11,7 +11,62 @@
   var ws = null;
   var wsRetryCount = 0;
 
+  // ── Global Filters ──────────────────────────────────────────────────────
+  var timeRange = localStorage.getItem('hc_timerange') || 'all';
+  var currentProject = localStorage.getItem('hc_project') || '';
+  var projects = [];
+
+  function getFilterParams() {
+    var params = [];
+    if (timeRange && timeRange !== 'all') {
+      var now = new Date();
+      var since;
+      if (timeRange === '24h') since = new Date(now - 86400000);
+      else if (timeRange === '7d') since = new Date(now - 7 * 86400000);
+      else if (timeRange === '30d') since = new Date(now - 30 * 86400000);
+      else if (timeRange === '90d') since = new Date(now - 90 * 86400000);
+      if (since) params.push('since=' + since.toISOString());
+    }
+    if (currentProject) params.push('project=' + encodeURIComponent(currentProject));
+    return params.length ? '?' + params.join('&') : '';
+  }
+
+  function appendFilters(url) {
+    var fp = getFilterParams();
+    if (!fp) return url;
+    return url + (url.includes('?') ? '&' + fp.slice(1) : fp);
+  }
+
+  // ── Theme ───────────────────────────────────────────────────────────────
+  var theme = localStorage.getItem('hc_theme') || 'dark';
+
+  function applyTheme(t) {
+    theme = t;
+    document.documentElement.dataset.theme = t;
+    localStorage.setItem('hc_theme', t);
+    var btn = document.getElementById('theme-toggle');
+    if (btn) btn.textContent = t === 'dark' ? '☀' : '🌙';
+  }
+
+  function toggleTheme() {
+    applyTheme(theme === 'dark' ? 'light' : 'dark');
+    // Re-render current page to update charts
+    navigate(currentPage);
+  }
+
+  applyTheme(theme);
+
+  // Chart color helpers — read from CSS custom properties
+  function chartColor(prop) {
+    return getComputedStyle(document.documentElement).getPropertyValue(prop).trim() || '#6b6b80';
+  }
+  function chartGrid() { return chartColor('--border'); }
+  function chartText() { return chartColor('--text-muted'); }
+  function chartBg() { return chartColor('--bg'); }
+
   // ── Notifications ─────────────────────────────────────────────────────
+
+  var notifPrefs = JSON.parse(localStorage.getItem('hc_notif_prefs') || '{"session":true,"tool_fail":true,"budget":true,"file":false,"browser":false}');
 
   function showNotification(msg, type) {
     var existing = document.getElementById('hc-notification');
@@ -24,7 +79,14 @@
     setTimeout(function () { if (el.parentElement) el.remove(); }, 5000);
   }
 
-  // ── API Helper with Error Handling ────────────────────────────────────
+  function browserNotify(title, body) {
+    if (!notifPrefs.browser || typeof Notification === 'undefined') return;
+    if (Notification.permission === 'granted') {
+      new Notification(title, { body: body, icon: '/favicon.ico' });
+    }
+  }
+
+  // ── API Helper ────────────────────────────────────────────────────────
 
   function api(url) {
     return fetch(url).then(function (r) {
@@ -35,6 +97,14 @@
       showNotification('Failed to load data — check connection', 'error');
       return null;
     });
+  }
+
+  function apiPost(url, body) {
+    return fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    }).then(function (r) { return r.json(); });
   }
 
   // ── Loading Skeleton ──────────────────────────────────────────────────
@@ -56,7 +126,7 @@
     return '<div class="card"><div class="skeleton-line w60"></div></div>';
   }
 
-  // ── WebSocket with Retry Indicator ────────────────────────────────────
+  // ── WebSocket ─────────────────────────────────────────────────────────
 
   function connectWs() {
     var proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
@@ -75,13 +145,8 @@
       wsDot.className = 'status-dot online live-pulse';
     };
 
-    ws.onclose = function () {
-      scheduleReconnect();
-    };
-
-    ws.onerror = function () {
-      // onclose fires after onerror, so reconnect handled there
-    };
+    ws.onclose = function () { scheduleReconnect(); };
+    ws.onerror = function () {};
 
     var updateQueued = false;
     ws.onmessage = function (e) {
@@ -93,7 +158,16 @@
         } else {
           feedItems.unshift(msg);
           if (feedItems.length > 200) feedItems = feedItems.slice(0, 200);
-          // Debounce UI updates
+
+          // Notification handling
+          if (msg.type === 'session:start' && notifPrefs.session) browserNotify('Session Started', msg.data.id);
+          if (msg.type === 'session:end' && notifPrefs.session) browserNotify('Session Ended', msg.data.summary || msg.data.id);
+          if (msg.type === 'tool:call' && !msg.data.success && notifPrefs.tool_fail) browserNotify('Tool Failed', msg.data.tool);
+          if (msg.type === 'budget:warning' && notifPrefs.budget) {
+            showNotification('Budget warning: ' + msg.data.message, 'error');
+            browserNotify('Budget Warning', msg.data.message);
+          }
+
           if (!updateQueued) {
             updateQueued = true;
             requestAnimationFrame(function () {
@@ -103,15 +177,14 @@
             });
           }
         }
-      } catch (err) { /* ignore bad messages */ }
+      } catch (err) {}
     };
   }
 
   function scheduleReconnect() {
     wsRetryCount++;
     var delay = Math.min(3000 * wsRetryCount, 30000);
-    var secs = Math.ceil(delay / 1000);
-    wsLabel.textContent = 'Reconnecting in ' + secs + 's...';
+    wsLabel.textContent = 'Reconnecting in ' + Math.ceil(delay / 1000) + 's...';
     wsDot.className = 'status-dot offline';
     setTimeout(connectWs, delay);
   }
@@ -145,7 +218,8 @@
 
   var pageTitles = {
     overview: 'Dashboard', sessions: 'Sessions', tools: 'Tool Analytics',
-    files: 'File Changes', costs: 'Cost Tracking', feed: 'Activity Feed', settings: 'Settings'
+    files: 'File Changes', costs: 'Cost Tracking', feed: 'Activity Feed',
+    settings: 'Settings', compare: 'Session Comparison'
   };
 
   document.querySelectorAll('.nav-item').forEach(function (el) {
@@ -156,7 +230,6 @@
       el.setAttribute('aria-current', 'page');
       currentPage = el.dataset.page;
       navigate(currentPage);
-      // Close mobile menu
       if (hamburger) {
         hamburger.classList.remove('open');
         sidebar.classList.remove('open');
@@ -166,21 +239,25 @@
     });
   });
 
-  // Keyboard nav
+  // Keyboard nav + global search shortcut
   document.addEventListener('keydown', function (e) {
-    if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
+    if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') {
+      if (e.key === 'Escape') e.target.blur();
+      return;
+    }
     var pages = ['overview', 'sessions', 'tools', 'files', 'costs', 'feed', 'settings'];
     var idx = pages.indexOf(currentPage);
     if (e.key === 'ArrowDown' || e.key === 'j') {
       e.preventDefault();
-      idx = (idx + 1) % pages.length;
-      navigateToPage(pages[idx]);
+      navigateToPage(pages[(idx + 1) % pages.length]);
     } else if (e.key === 'ArrowUp' || e.key === 'k') {
       e.preventDefault();
-      idx = (idx - 1 + pages.length) % pages.length;
-      navigateToPage(pages[idx]);
+      navigateToPage(pages[(idx - 1 + pages.length) % pages.length]);
     } else if (e.key === 'r' && !e.ctrlKey && !e.metaKey) {
       if (currentPage === 'overview') refreshStats();
+    } else if (e.key === '/' && !e.ctrlKey && !e.metaKey) {
+      e.preventDefault();
+      openSearch();
     }
   });
 
@@ -188,10 +265,7 @@
     document.querySelectorAll('.nav-item').forEach(function (n) {
       n.classList.remove('active');
       n.removeAttribute('aria-current');
-      if (n.dataset.page === page) {
-        n.classList.add('active');
-        n.setAttribute('aria-current', 'page');
-      }
+      if (n.dataset.page === page) { n.classList.add('active'); n.setAttribute('aria-current', 'page'); }
     });
     currentPage = page;
     navigate(page);
@@ -210,6 +284,7 @@
       case 'costs': renderCosts(); break;
       case 'feed': renderFeed(); break;
       case 'settings': renderSettings(); break;
+      case 'compare': renderCompare(); break;
     }
   }
 
@@ -234,7 +309,6 @@
     var d = parseTS(ts);
     if (!d) return '-';
     var diff = Date.now() - d.getTime();
-    if (diff < 0) return 'just now';
     if (diff < 60000) return 'just now';
     if (diff < 3600000) return Math.floor(diff / 60000) + 'm ago';
     if (diff < 86400000) return Math.floor(diff / 3600000) + 'h ago';
@@ -242,15 +316,17 @@
   }
   function shortTime(ts) {
     var d = parseTS(ts);
-    if (!d) return '';
-    return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    return d ? d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
+  }
+  function formatBytes(b) {
+    if (b < 1024) return b + ' B';
+    if (b < 1048576) return (b / 1024).toFixed(1) + ' KB';
+    return (b / 1048576).toFixed(1) + ' MB';
   }
 
   function copyToClipboard(text) {
     if (navigator.clipboard) {
-      navigator.clipboard.writeText(text).then(function () {
-        showNotification('Copied to clipboard', 'success');
-      });
+      navigator.clipboard.writeText(text).then(function () { showNotification('Copied to clipboard', 'success'); });
     } else {
       var ta = document.createElement('textarea');
       ta.value = text;
@@ -262,128 +338,156 @@
     }
   }
 
-  // ── Canvas Chart Utilities ────────────────────────────────────────────
+  // ── CSV Export ─────────────────────────────────────────────────────────
 
-  function drawBarChart(canvasId, labels, datasets, opts) {
-    var canvas = document.getElementById(canvasId);
-    if (!canvas) return;
-    try {
-      var ctx = canvas.getContext('2d');
-      var dpr = window.devicePixelRatio || 1;
-      var rect = canvas.parentElement.getBoundingClientRect();
-      canvas.width = rect.width * dpr;
-      canvas.height = rect.height * dpr;
-      ctx.scale(dpr, dpr);
-      var w = rect.width;
-      var h = rect.height;
-
-      var padTop = 20, padBottom = 40, padLeft = 55, padRight = 20;
-      var chartW = w - padLeft - padRight;
-      var chartH = h - padTop - padBottom;
-
-      var maxVal = 0;
-      datasets.forEach(function (ds) {
-        ds.data.forEach(function (v) { if (v > maxVal) maxVal = v; });
-      });
-      if (maxVal === 0) maxVal = 1;
-
-      // Grid lines
-      ctx.strokeStyle = '#1e1e2e';
-      ctx.lineWidth = 1;
-      ctx.fillStyle = '#6b6b80';
-      ctx.font = '10px Inter, sans-serif';
-      ctx.textAlign = 'right';
-
-      var gridLines = 5;
-      for (var g = 0; g <= gridLines; g++) {
-        var gy = padTop + chartH - (g / gridLines) * chartH;
-        ctx.beginPath();
-        ctx.moveTo(padLeft, gy);
-        ctx.lineTo(w - padRight, gy);
-        ctx.stroke();
-        var label = opts && opts.formatY ? opts.formatY(maxVal * g / gridLines) : Math.round(maxVal * g / gridLines).toLocaleString();
-        ctx.fillText(label, padLeft - 8, gy + 3);
-      }
-
-      var barGroupW = chartW / labels.length;
-      var barW = Math.min(barGroupW * 0.6 / datasets.length, 30);
-
-      datasets.forEach(function (ds, di) {
-        ds.data.forEach(function (val, i) {
-          var barH = Math.max((val / maxVal) * chartH, val > 0 ? 2 : 0);
-          var x = padLeft + i * barGroupW + (barGroupW - barW * datasets.length) / 2 + di * barW;
-          var y = padTop + chartH - barH;
-
-          var grad = ctx.createLinearGradient(x, y, x, y + barH);
-          grad.addColorStop(0, ds.color || '#f59e0b');
-          grad.addColorStop(1, (ds.colorEnd || ds.color || '#d97706') + '88');
-          ctx.fillStyle = grad;
-
-          var r = Math.min(3, barW / 2, barH / 2);
-          ctx.beginPath();
-          ctx.moveTo(x, y + barH);
-          ctx.lineTo(x, y + r);
-          ctx.quadraticCurveTo(x, y, x + r, y);
-          ctx.lineTo(x + barW - r, y);
-          ctx.quadraticCurveTo(x + barW, y, x + barW, y + r);
-          ctx.lineTo(x + barW, y + barH);
-          ctx.closePath();
-          ctx.fill();
-        });
-      });
-
-      // X labels
-      ctx.fillStyle = '#6b6b80';
-      ctx.font = '10px Inter, sans-serif';
-      ctx.textAlign = 'center';
-      var step = labels.length > 14 ? 3 : labels.length > 7 ? 2 : 1;
-      labels.forEach(function (label, i) {
-        if (i % step === 0) {
-          var x = padLeft + i * barGroupW + barGroupW / 2;
-          ctx.fillText(label, x, h - padBottom + 16);
-        }
-      });
-    } catch (e) {
-      console.error('Chart render error:', e);
-    }
+  function csvFromArray(headers, rows) {
+    var lines = [headers.join(',')];
+    rows.forEach(function (row) {
+      lines.push(row.map(function (cell) {
+        var s = String(cell == null ? '' : cell);
+        return s.includes(',') || s.includes('"') || s.includes('\n') ? '"' + s.replace(/"/g, '""') + '"' : s;
+      }).join(','));
+    });
+    return lines.join('\n');
   }
 
-  function drawLineChart(canvasId, labels, datasets) {
-    var canvas = document.getElementById(canvasId);
-    if (!canvas) return;
-    try {
-      var ctx = canvas.getContext('2d');
-      var dpr = window.devicePixelRatio || 1;
-      var rect = canvas.parentElement.getBoundingClientRect();
-      canvas.width = rect.width * dpr;
-      canvas.height = rect.height * dpr;
-      ctx.scale(dpr, dpr);
-      var w = rect.width;
-      var h = rect.height;
+  function downloadFile(content, filename, type) {
+    var blob = new Blob([content], { type: type || 'text/plain' });
+    var a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(a.href);
+  }
 
-      var padTop = 20, padBottom = 40, padLeft = 55, padRight = 20;
-      var chartW = w - padLeft - padRight;
-      var chartH = h - padTop - padBottom;
+  // ── Filter Bar (Time Range + Project) ─────────────────────────────────
 
-      var maxVal = 0;
-      datasets.forEach(function (ds) {
-        ds.data.forEach(function (v) { if (v > maxVal) maxVal = v; });
+  function filterBar() {
+    var ranges = [
+      { v: '24h', l: '24h' }, { v: '7d', l: '7d' }, { v: '30d', l: '30d' },
+      { v: '90d', l: '90d' }, { v: 'all', l: 'All Time' }
+    ];
+    var html = '<div class="filter-bar">';
+    html += '<div class="filter-group"><span class="filter-label">Range:</span>';
+    ranges.forEach(function (r) {
+      html += '<button class="filter-btn' + (timeRange === r.v ? ' active' : '') + '" onclick="window.setTimeRange(\'' + r.v + '\')">' + r.l + '</button>';
+    });
+    html += '</div>';
+
+    if (projects.length > 1) {
+      html += '<div class="filter-group"><span class="filter-label">Project:</span>';
+      html += '<select class="filter-select" onchange="window.setProject(this.value)">';
+      html += '<option value="">All Projects</option>';
+      projects.forEach(function (p) {
+        var name = (p.working_dir || '').split('/').pop() || p.working_dir;
+        html += '<option value="' + esc(p.working_dir) + '"' + (currentProject === p.working_dir ? ' selected' : '') + '>' + esc(name) + ' (' + p.session_count + ')</option>';
       });
+      html += '</select></div>';
+    }
+
+    html += '</div>';
+    return html;
+  }
+
+  window.setTimeRange = function (r) {
+    timeRange = r;
+    localStorage.setItem('hc_timerange', r);
+    navigate(currentPage);
+  };
+  window.setProject = function (p) {
+    currentProject = p;
+    localStorage.setItem('hc_project', p);
+    navigate(currentPage);
+  };
+
+  // ── Canvas Charts ─────────────────────────────────────────────────────
+
+  function initCanvas(canvasId) {
+    var canvas = document.getElementById(canvasId);
+    if (!canvas) return null;
+    var ctx = canvas.getContext('2d');
+    var dpr = window.devicePixelRatio || 1;
+    var rect = canvas.parentElement.getBoundingClientRect();
+    canvas.width = rect.width * dpr;
+    canvas.height = rect.height * dpr;
+    ctx.scale(dpr, dpr);
+    return { ctx: ctx, w: rect.width, h: rect.height, canvas: canvas };
+  }
+
+  function drawBarChart(canvasId, labels, datasets, opts) {
+    var c = initCanvas(canvasId);
+    if (!c) return;
+    var ctx = c.ctx, w = c.w, h = c.h;
+    try {
+      var padTop = 20, padBottom = 40, padLeft = 55, padRight = 20;
+      var chartW = w - padLeft - padRight, chartH = h - padTop - padBottom;
+      var maxVal = 0;
+      datasets.forEach(function (ds) { ds.data.forEach(function (v) { if (v > maxVal) maxVal = v; }); });
       if (maxVal === 0) maxVal = 1;
 
-      // Grid
-      ctx.strokeStyle = '#1e1e2e';
+      ctx.strokeStyle = chartGrid();
       ctx.lineWidth = 1;
-      ctx.fillStyle = '#6b6b80';
+      ctx.fillStyle = chartText();
       ctx.font = '10px Inter, sans-serif';
       ctx.textAlign = 'right';
 
       for (var g = 0; g <= 5; g++) {
         var gy = padTop + chartH - (g / 5) * chartH;
-        ctx.beginPath();
-        ctx.moveTo(padLeft, gy);
-        ctx.lineTo(w - padRight, gy);
-        ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(padLeft, gy); ctx.lineTo(w - padRight, gy); ctx.stroke();
+        var lbl = opts && opts.formatY ? opts.formatY(maxVal * g / 5) : Math.round(maxVal * g / 5).toLocaleString();
+        ctx.fillText(lbl, padLeft - 8, gy + 3);
+      }
+
+      var barGroupW = chartW / labels.length;
+      var barW = Math.min(barGroupW * 0.6 / datasets.length, 30);
+      datasets.forEach(function (ds, di) {
+        ds.data.forEach(function (val, i) {
+          var barH = Math.max((val / maxVal) * chartH, val > 0 ? 2 : 0);
+          var x = padLeft + i * barGroupW + (barGroupW - barW * datasets.length) / 2 + di * barW;
+          var y = padTop + chartH - barH;
+          var grad = ctx.createLinearGradient(x, y, x, y + barH);
+          grad.addColorStop(0, ds.color || '#f59e0b');
+          grad.addColorStop(1, (ds.colorEnd || ds.color || '#d97706') + '88');
+          ctx.fillStyle = grad;
+          var r = Math.min(3, barW / 2, barH / 2);
+          ctx.beginPath(); ctx.moveTo(x, y + barH); ctx.lineTo(x, y + r);
+          ctx.quadraticCurveTo(x, y, x + r, y); ctx.lineTo(x + barW - r, y);
+          ctx.quadraticCurveTo(x + barW, y, x + barW, y + r); ctx.lineTo(x + barW, y + barH);
+          ctx.closePath(); ctx.fill();
+        });
+      });
+
+      ctx.fillStyle = chartText();
+      ctx.font = '10px Inter, sans-serif';
+      ctx.textAlign = 'center';
+      var step = labels.length > 14 ? 3 : labels.length > 7 ? 2 : 1;
+      labels.forEach(function (l, i) {
+        if (i % step === 0) ctx.fillText(l, padLeft + i * barGroupW + barGroupW / 2, h - padBottom + 16);
+      });
+    } catch (e) { console.error('Chart error:', e); }
+  }
+
+  function drawLineChart(canvasId, labels, datasets) {
+    var c = initCanvas(canvasId);
+    if (!c) return;
+    var ctx = c.ctx, w = c.w, h = c.h;
+    try {
+      var padTop = 20, padBottom = 40, padLeft = 55, padRight = 20;
+      var chartW = w - padLeft - padRight, chartH = h - padTop - padBottom;
+      var maxVal = 0;
+      datasets.forEach(function (ds) { ds.data.forEach(function (v) { if (v > maxVal) maxVal = v; }); });
+      if (maxVal === 0) maxVal = 1;
+
+      ctx.strokeStyle = chartGrid();
+      ctx.lineWidth = 1;
+      ctx.fillStyle = chartText();
+      ctx.font = '10px Inter, sans-serif';
+      ctx.textAlign = 'right';
+      for (var g = 0; g <= 5; g++) {
+        var gy = padTop + chartH - (g / 5) * chartH;
+        ctx.beginPath(); ctx.moveTo(padLeft, gy); ctx.lineTo(w - padRight, gy); ctx.stroke();
         ctx.fillText(Math.round(maxVal * g / 5).toLocaleString(), padLeft - 8, gy + 3);
       }
 
@@ -393,67 +497,188 @@
         ctx.lineWidth = 2;
         ctx.lineJoin = 'round';
         ctx.beginPath();
-
         ds.data.forEach(function (val, i) {
           var x = padLeft + (i / (labels.length - 1 || 1)) * chartW;
           var y = padTop + chartH - (val / maxVal) * chartH;
-          if (i === 0) ctx.moveTo(x, y);
-          else ctx.lineTo(x, y);
+          if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
         });
         ctx.stroke();
-
-        // Area fill
         var lastX = padLeft + ((ds.data.length - 1) / (labels.length - 1 || 1)) * chartW;
         ctx.lineTo(lastX, padTop + chartH);
         ctx.lineTo(padLeft, padTop + chartH);
         ctx.closePath();
         ctx.fillStyle = (ds.color || '#f59e0b') + '15';
         ctx.fill();
-
-        // Dots
         ds.data.forEach(function (val, i) {
           var x = padLeft + (i / (labels.length - 1 || 1)) * chartW;
           var y = padTop + chartH - (val / maxVal) * chartH;
-          ctx.beginPath();
-          ctx.arc(x, y, 3, 0, Math.PI * 2);
-          ctx.fillStyle = ds.color || '#f59e0b';
-          ctx.fill();
+          ctx.beginPath(); ctx.arc(x, y, 3, 0, Math.PI * 2);
+          ctx.fillStyle = ds.color || '#f59e0b'; ctx.fill();
         });
       });
 
-      // X labels
-      ctx.fillStyle = '#6b6b80';
+      ctx.fillStyle = chartText();
       ctx.font = '10px Inter, sans-serif';
       ctx.textAlign = 'center';
       var step = labels.length > 14 ? 3 : labels.length > 7 ? 2 : 1;
-      labels.forEach(function (label, i) {
-        if (i % step === 0) {
-          var x = padLeft + (i / (labels.length - 1 || 1)) * chartW;
-          ctx.fillText(label, x, h - padBottom + 16);
-        }
+      labels.forEach(function (l, i) {
+        if (i % step === 0) ctx.fillText(l, padLeft + (i / (labels.length - 1 || 1)) * chartW, h - padBottom + 16);
       });
-    } catch (e) {
-      console.error('Chart render error:', e);
-    }
+    } catch (e) { console.error('Chart error:', e); }
+  }
+
+  function drawDonutChart(canvasId, segments) {
+    var c = initCanvas(canvasId);
+    if (!c) return;
+    var ctx = c.ctx, w = c.w, h = c.h;
+    try {
+      var cx = w / 2, cy = h / 2;
+      var radius = Math.min(cx, cy) - 30;
+      var innerRadius = radius * 0.55;
+      var total = segments.reduce(function (a, s) { return a + s.value; }, 0);
+      if (total === 0) return;
+
+      var startAngle = -Math.PI / 2;
+      segments.forEach(function (seg) {
+        var sliceAngle = (seg.value / total) * Math.PI * 2;
+        ctx.beginPath();
+        ctx.arc(cx, cy, radius, startAngle, startAngle + sliceAngle);
+        ctx.arc(cx, cy, innerRadius, startAngle + sliceAngle, startAngle, true);
+        ctx.closePath();
+        ctx.fillStyle = seg.color;
+        ctx.fill();
+        startAngle += sliceAngle;
+      });
+
+      // Center text
+      ctx.fillStyle = chartColor('--text');
+      ctx.font = 'bold 18px Inter, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(formatNum(total), cx, cy - 8);
+      ctx.font = '11px Inter, sans-serif';
+      ctx.fillStyle = chartText();
+      ctx.fillText('total calls', cx, cy + 12);
+    } catch (e) { console.error('Donut error:', e); }
+  }
+
+  function drawSparkline(canvasId, data, color) {
+    var canvas = document.getElementById(canvasId);
+    if (!canvas || !data || !data.length) return;
+    var ctx = canvas.getContext('2d');
+    var dpr = window.devicePixelRatio || 1;
+    canvas.width = canvas.offsetWidth * dpr;
+    canvas.height = canvas.offsetHeight * dpr;
+    ctx.scale(dpr, dpr);
+    var w = canvas.offsetWidth, h = canvas.offsetHeight;
+    var max = Math.max.apply(null, data) || 1;
+    var pad = 2;
+
+    ctx.strokeStyle = color || '#f59e0b';
+    ctx.lineWidth = 1.5;
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+    data.forEach(function (v, i) {
+      var x = pad + (i / (data.length - 1 || 1)) * (w - pad * 2);
+      var y = h - pad - (v / max) * (h - pad * 2);
+      if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    });
+    ctx.stroke();
+  }
+
+  // ── Global Search ─────────────────────────────────────────────────────
+
+  function openSearch() {
+    var existing = document.getElementById('search-overlay');
+    if (existing) { existing.querySelector('input').focus(); return; }
+
+    var el = document.createElement('div');
+    el.id = 'search-overlay';
+    el.className = 'search-overlay';
+    el.innerHTML =
+      '<div class="search-modal">' +
+        '<input type="text" class="search-modal-input" placeholder="Search sessions, files, tools..." autofocus>' +
+        '<div class="search-results" id="search-results"><div class="search-hint">Type at least 2 characters...</div></div>' +
+      '</div>';
+    el.addEventListener('click', function (e) { if (e.target === el) el.remove(); });
+    document.body.appendChild(el);
+
+    var input = el.querySelector('input');
+    var timeout;
+    input.addEventListener('input', function () {
+      clearTimeout(timeout);
+      var q = input.value.trim();
+      if (q.length < 2) {
+        document.getElementById('search-results').innerHTML = '<div class="search-hint">Type at least 2 characters...</div>';
+        return;
+      }
+      timeout = setTimeout(function () {
+        api('/api/search?q=' + encodeURIComponent(q)).then(function (data) {
+          if (!data) return;
+          var r = document.getElementById('search-results');
+          if (!r) return;
+          var html = '';
+          if (data.sessions && data.sessions.length) {
+            html += '<div class="search-group"><div class="search-group-label">Sessions</div>';
+            data.sessions.forEach(function (s) {
+              html += '<div class="search-item" onclick="document.getElementById(\'search-overlay\').remove();window.showSession(\'' + esc(s.id) + '\')"><span class="search-icon">&#9654;</span><span class="mono">' + esc(s.id) + '</span><span class="muted">' + esc((s.working_dir || '').split('/').pop()) + '</span></div>';
+            });
+            html += '</div>';
+          }
+          if (data.files && data.files.length) {
+            html += '<div class="search-group"><div class="search-group-label">Files</div>';
+            data.files.forEach(function (f) {
+              html += '<div class="search-item" onclick="document.getElementById(\'search-overlay\').remove();window.navigateToPage(\'files\')"><span class="search-icon">&#9998;</span><span class="mono truncate">' + esc(f.file_path) + '</span><span class="muted">' + f.change_count + ' changes</span></div>';
+            });
+            html += '</div>';
+          }
+          if (data.tools && data.tools.length) {
+            html += '<div class="search-group"><div class="search-group-label">Tools</div>';
+            data.tools.forEach(function (t) {
+              html += '<div class="search-item" onclick="document.getElementById(\'search-overlay\').remove();window.navigateToPage(\'tools\')"><span class="search-icon">&#9881;</span><span class="mono">' + esc(t.tool_name) + '</span><span class="muted">' + t.count + ' calls, ' + t.success_rate + '% success</span></div>';
+            });
+            html += '</div>';
+          }
+          if (!html) html = '<div class="search-hint">No results found</div>';
+          r.innerHTML = html;
+        });
+      }, 250);
+    });
+    input.addEventListener('keydown', function (e) { if (e.key === 'Escape') el.remove(); });
   }
 
   // ── Overview Page ──────────────────────────────────────────────────────
 
   function renderOverview() {
-    main.innerHTML =
-      '<div class="page-header">' +
-        '<h2>Dashboard</h2>' +
-        '<p>Real-time monitoring for your Claude Code sessions</p>' +
-      '</div>' +
+    main.innerHTML = filterBar() +
+      '<div class="page-header"><h2>Dashboard</h2><p>Real-time monitoring for your Claude Code sessions</p></div>' +
+      '<div id="insights-container"></div>' +
       skeleton('stats') +
       skeleton('chart') +
       '<div class="grid-2">' + skeleton('table') + skeleton('table') + '</div>';
 
     refreshStats();
+    loadInsights();
+  }
+
+  function loadInsights() {
+    api('/api/insights').then(function (data) {
+      if (!data || !data.insights || !data.insights.length) return;
+      var el = document.getElementById('insights-container');
+      if (!el) return;
+      var html = '<div class="insights-grid">';
+      data.insights.slice(0, 4).forEach(function (ins) {
+        html += '<div class="insight-card" ' + (ins.session_id ? 'onclick="window.showSession(\'' + ins.session_id + '\')" style="cursor:pointer"' : '') + '>' +
+          '<div class="insight-icon">' + ins.icon + '</div>' +
+          '<div class="insight-body"><div class="insight-title">' + esc(ins.title) + '</div><div class="insight-detail">' + esc(ins.detail) + '</div></div></div>';
+      });
+      html += '</div>';
+      el.innerHTML = html;
+    });
   }
 
   function refreshStats() {
-    api('/api/stats').then(function (data) {
+    api(appendFilters('/api/stats')).then(function (data) {
       if (!data) return;
       stats = data;
       var t = data.totals || {};
@@ -461,20 +686,18 @@
       if (!grid) return;
 
       grid.innerHTML =
-        statCard('Sessions', formatNum(t.total_sessions), data.active_sessions > 0 ? data.active_sessions + ' active' : 'None active', data.active_sessions > 0 ? 'up' : '') +
+        statCard('Sessions', formatNum(t.total_sessions), data.active_sessions && data.active_sessions.length ? data.active_sessions.length + ' active' : '', data.active_sessions && data.active_sessions.length ? 'up' : '') +
         statCard('Tool Calls', formatNum(t.total_tool_calls), '', '') +
         statCard('Files Changed', formatNum(t.total_files_changed), '', '') +
         statCard('Tokens Used', formatNum(t.total_tokens), '', '') +
-        statCard('Estimated Cost', formatCostShort(t.total_cost), '', '');
+        statCard('Est. Cost', formatCostShort(t.total_cost), '', '');
 
-      // Chart
-      api('/api/daily?days=14').then(function (daily) {
+      api(appendFilters('/api/daily?days=14')).then(function (daily) {
         if (!daily || !daily.stats || !daily.stats.length) return;
         var sorted = daily.stats.slice().reverse();
         var labels = sorted.map(function (d) { return d.date.slice(5); });
-
         var chartCard = document.querySelector('.stats-grid').nextElementSibling;
-        if (chartCard) {
+        if (chartCard && chartCard.classList.contains('card')) {
           chartCard.innerHTML =
             '<div class="card-header"><h3>Activity — Last 14 Days</h3></div>' +
             '<div class="chart-container"><canvas id="overview-chart"></canvas></div>' +
@@ -489,44 +712,33 @@
         ]);
       });
 
-      // Panels
       var panelsContainer = document.querySelector('.grid-2');
-      if (!panelsContainer) {
-        // Create if skeleton was replaced
-        var chartEl = document.querySelector('.stats-grid').nextElementSibling;
-        if (chartEl && !chartEl.nextElementSibling) {
-          panelsContainer = document.createElement('div');
-          panelsContainer.className = 'grid-2';
-          chartEl.parentElement.insertBefore(panelsContainer, chartEl.nextSibling);
-        }
-      }
       if (!panelsContainer) return;
 
-      // Recent sessions
       var sessHtml = '<div class="card"><div class="card-header"><h3>Recent Sessions</h3></div>';
-      if (data.recent_sessions && data.recent_sessions.length) {
+      var recent = data.recent_sessions || [];
+      if (recent.length) {
         sessHtml += '<div class="table-wrap"><table><tr><th>Session</th><th>Status</th><th>Tools</th><th>Files</th><th>Cost</th><th>Time</th></tr>';
-        data.recent_sessions.slice(0, 8).forEach(function (s) {
+        recent.slice(0, 8).forEach(function (s) {
           var badge = s.status === 'active' ? '<span class="badge badge-green glow-green">Active</span>' : '<span class="badge badge-amber">Done</span>';
-          sessHtml += '<tr style="cursor:pointer" onclick="window.showSession(\'' + s.id + '\')">' +
-            '<td class="mono">' + esc(s.id).slice(0, 14) + '</td><td>' + badge + '</td><td>' + s.tool_calls + '</td><td>' + s.files_changed + '</td><td class="mono">' + formatCost(s.total_cost) + '</td><td class="muted">' + timeAgo(s.started_at) + '</td></tr>';
+          sessHtml += '<tr style="cursor:pointer" onclick="window.showSession(\'' + s.id + '\')"><td class="mono">' + esc(s.id).slice(0, 14) + '</td><td>' + badge + '</td><td>' + s.tool_calls + '</td><td>' + s.files_changed + '</td><td class="mono">' + formatCost(s.total_cost) + '</td><td class="muted">' + timeAgo(s.started_at) + '</td></tr>';
         });
         sessHtml += '</table></div>';
       } else {
-        sessHtml += '<div class="empty-state"><div class="icon">&#9654;</div><h3>No sessions yet</h3><p>Start using Claude Code and sessions will appear here automatically.</p></div>';
+        sessHtml += '<div class="empty-state"><div class="icon">&#9654;</div><h3>No sessions yet</h3><p>Start using Claude Code and sessions will appear here.</p></div>';
       }
       sessHtml += '</div>';
 
-      // Top tools
       var toolsHtml = '<div class="card"><div class="card-header"><h3>Top Tools</h3></div>';
-      if (data.top_tools && data.top_tools.length) {
-        var maxCount = data.top_tools[0].count;
-        data.top_tools.slice(0, 8).forEach(function (t) {
+      var topTools = data.top_tools || [];
+      if (topTools.length) {
+        var maxCount = topTools[0].count;
+        topTools.slice(0, 8).forEach(function (t) {
           var pct = maxCount > 0 ? (t.count / maxCount * 100) : 0;
           toolsHtml += '<div class="tool-row"><div class="tool-name">' + esc(t.tool_name) + '</div><div class="tool-bar"><div class="tool-fill" style="width:' + pct + '%"></div></div><div class="tool-count">' + t.count + '</div></div>';
         });
       } else {
-        toolsHtml += '<div class="empty-state"><div class="icon">&#9881;</div><h3>No tool data</h3><p>Tool usage analytics will appear here as you work.</p></div>';
+        toolsHtml += '<div class="empty-state"><div class="icon">&#9881;</div><h3>No tool data</h3><p>Tool usage analytics will appear here.</p></div>';
       }
       toolsHtml += '</div>';
 
@@ -544,15 +756,17 @@
   var sessionSearch = sessionStorage.getItem('hc_session_search') || '';
   var sessionPage = 0;
   var SESSIONS_PER_PAGE = 25;
+  var compareIds = [];
 
   function renderSessions() {
-    main.innerHTML =
+    main.innerHTML = filterBar() +
       '<div class="page-header"><h2>Sessions</h2><p>All Claude Code sessions tracked by HiveCode</p></div>' +
       '<div class="input-row">' +
         '<input class="search-input" id="session-search" placeholder="Search sessions..." value="' + esc(sessionSearch) + '">' +
         '<button class="filter-btn' + (sessionFilter === 'all' ? ' active' : '') + '" onclick="window.filterSessions(\'all\')">All</button>' +
         '<button class="filter-btn' + (sessionFilter === 'active' ? ' active' : '') + '" onclick="window.filterSessions(\'active\')">Active</button>' +
         '<button class="filter-btn' + (sessionFilter === 'completed' ? ' active' : '') + '" onclick="window.filterSessions(\'completed\')">Completed</button>' +
+        (compareIds.length === 2 ? '<button class="btn btn-outline" onclick="window.startCompare()">Compare (' + compareIds.length + ')</button>' : '') +
       '</div>' +
       '<div class="card" id="sessions-list">' + skeleton('table') + '</div>';
 
@@ -564,84 +778,102 @@
       clearTimeout(searchTimeout);
       searchTimeout = setTimeout(loadSessions, 200);
     });
-
     loadSessions();
   }
 
-  window.filterSessions = function (f) {
-    sessionFilter = f;
-    sessionPage = 0;
-    renderSessions();
-  };
+  window.filterSessions = function (f) { sessionFilter = f; sessionPage = 0; renderSessions(); };
 
   function loadSessions() {
-    api('/api/sessions?limit=500').then(function (data) {
+    api(appendFilters('/api/sessions?limit=500')).then(function (data) {
       if (!data) return;
       var el = document.getElementById('sessions-list');
       if (!el) return;
       var sessions = data.sessions || [];
-
-      if (sessionFilter !== 'all') {
-        sessions = sessions.filter(function (s) { return s.status === sessionFilter; });
-      }
-
+      if (sessionFilter !== 'all') sessions = sessions.filter(function (s) { return s.status === sessionFilter; });
       if (sessionSearch) {
         var q = sessionSearch.toLowerCase();
         sessions = sessions.filter(function (s) {
           return (s.id || '').toLowerCase().includes(q) || (s.working_dir || '').toLowerCase().includes(q) || (s.summary || '').toLowerCase().includes(q);
         });
       }
-
       if (!sessions.length) {
         el.innerHTML = '<div class="empty-state"><div class="icon">&#9654;</div><h3>No sessions found</h3><p>' + (sessionSearch ? 'Try a different search.' : 'Sessions will appear once Claude Code starts tracking.') + '</p></div>';
         return;
       }
 
-      // Pagination
       var totalPages = Math.ceil(sessions.length / SESSIONS_PER_PAGE);
       var paginated = sessions.slice(sessionPage * SESSIONS_PER_PAGE, (sessionPage + 1) * SESSIONS_PER_PAGE);
 
-      var html = '<div class="table-wrap"><table><tr><th>Session ID</th><th>Status</th><th>Working Dir</th><th>Tools</th><th>Files</th><th>Tokens</th><th>Cost</th><th>Started</th><th>Duration</th></tr>';
+      var html = '<div class="table-wrap"><table><tr><th style="width:30px"></th><th>Session ID</th><th>Status</th><th>Working Dir</th><th>Tools</th><th>Files</th><th>Tokens</th><th>Cost</th><th>Started</th><th>Duration</th></tr>';
       paginated.forEach(function (s) {
         var badge = s.status === 'active' ? '<span class="badge badge-green glow-green">Active</span>' : '<span class="badge badge-amber">Done</span>';
-        var startDate = parseTS(s.started_at);
-        var endDate = parseTS(s.ended_at);
+        var startDate = parseTS(s.started_at), endDate = parseTS(s.ended_at);
         var dur = (startDate && endDate) ? formatDuration(endDate - startDate) : 'running...';
-        html += '<tr style="cursor:pointer" onclick="window.showSession(\'' + s.id + '\')">' +
-          '<td class="mono">' + esc(s.id) + '</td><td>' + badge + '</td><td class="truncate muted" title="' + esc(s.working_dir) + '">' + esc((s.working_dir || '').split('/').pop()) + '</td>' +
+        var checked = compareIds.indexOf(s.id) > -1 ? ' checked' : '';
+        html += '<tr><td><input type="checkbox" class="compare-check" data-id="' + esc(s.id) + '"' + checked + '></td>' +
+          '<td class="mono" style="cursor:pointer" onclick="window.showSession(\'' + s.id + '\')">' + esc(s.id) + '</td><td>' + badge + '</td>' +
+          '<td class="truncate muted" title="' + esc(s.working_dir) + '">' + esc((s.working_dir || '').split('/').pop()) + '</td>' +
           '<td>' + s.tool_calls + '</td><td>' + s.files_changed + '</td><td class="mono">' + formatNum(s.total_tokens) + '</td>' +
           '<td class="mono">' + formatCost(s.total_cost) + '</td><td class="muted">' + timeAgo(s.started_at) + '</td><td class="muted">' + dur + '</td></tr>';
       });
       html += '</table></div>';
 
-      // Pagination controls
+      // Export button
+      html += '<div class="table-actions">';
+      html += '<button class="btn btn-small btn-outline" onclick="window.exportSessions()">Export CSV</button>';
       if (totalPages > 1) {
         html += '<div class="pagination">';
-        html += '<button class="filter-btn' + (sessionPage === 0 ? '' : ' active') + '" ' + (sessionPage === 0 ? 'disabled' : '') + ' onclick="window.sessionsPageNav(' + (sessionPage - 1) + ')">&larr; Prev</button>';
-        html += '<span class="pagination-info">Page ' + (sessionPage + 1) + ' of ' + totalPages + ' (' + sessions.length + ' sessions)</span>';
-        html += '<button class="filter-btn' + (sessionPage >= totalPages - 1 ? '' : ' active') + '" ' + (sessionPage >= totalPages - 1 ? 'disabled' : '') + ' onclick="window.sessionsPageNav(' + (sessionPage + 1) + ')">Next &rarr;</button>';
+        html += '<button class="filter-btn' + (sessionPage === 0 ? '' : ' active') + '" ' + (sessionPage === 0 ? 'disabled' : '') + ' onclick="window.sessionsPageNav(' + (sessionPage - 1) + ')">&larr;</button>';
+        html += '<span class="pagination-info">Page ' + (sessionPage + 1) + '/' + totalPages + '</span>';
+        html += '<button class="filter-btn' + (sessionPage >= totalPages - 1 ? '' : ' active') + '" ' + (sessionPage >= totalPages - 1 ? 'disabled' : '') + ' onclick="window.sessionsPageNav(' + (sessionPage + 1) + ')">→</button>';
         html += '</div>';
       }
+      html += '</div>';
 
       el.innerHTML = html;
+
+      // Wire up compare checkboxes
+      el.querySelectorAll('.compare-check').forEach(function (cb) {
+        cb.addEventListener('change', function () {
+          var id = cb.dataset.id;
+          if (cb.checked) {
+            if (compareIds.length >= 2) { compareIds.shift(); }
+            compareIds.push(id);
+          } else {
+            compareIds = compareIds.filter(function (x) { return x !== id; });
+          }
+          renderSessions();
+        });
+      });
     });
   }
 
-  window.sessionsPageNav = function (page) {
-    sessionPage = page;
-    loadSessions();
+  window.sessionsPageNav = function (p) { sessionPage = p; loadSessions(); };
+
+  window.exportSessions = function () {
+    api(appendFilters('/api/sessions?limit=999')).then(function (data) {
+      if (!data || !data.sessions) return;
+      var rows = data.sessions.map(function (s) {
+        return [s.id, s.status, s.working_dir, s.tool_calls, s.files_changed, s.total_tokens, s.total_cost, s.started_at, s.ended_at, s.summary];
+      });
+      var csv = csvFromArray(['ID', 'Status', 'Working Dir', 'Tool Calls', 'Files Changed', 'Tokens', 'Cost', 'Started', 'Ended', 'Summary'], rows);
+      downloadFile(csv, 'hivecode-sessions-' + new Date().toISOString().slice(0, 10) + '.csv', 'text/csv');
+      showNotification('Sessions exported', 'success');
+    });
+  };
+
+  window.startCompare = function () {
+    if (compareIds.length === 2) { currentPage = 'compare'; navigate('compare'); }
   };
 
   window.showSession = function (id) {
     api('/api/sessions/' + id).then(function (data) {
       if (!data || !data.session) { showNotification('Session not found', 'error'); return; }
       var s = data.session;
-      var startDate = parseTS(s.started_at);
-      var endDate = parseTS(s.ended_at);
+      var startDate = parseTS(s.started_at), endDate = parseTS(s.ended_at);
       var dur = (startDate && endDate) ? formatDuration(endDate - startDate) : 'running...';
 
-      var html = '<div class="page-header"><h2>Session Detail</h2><p class="mono">' + esc(s.id) + '</p></div>';
-
+      var html = '<div class="page-header"><h2>Session Detail</h2><p class="mono">' + esc(s.id) + ' <button class="btn btn-small btn-outline" onclick="window.hcCopy(\'' + esc(s.id) + '\')">Copy</button></p></div>';
       html += '<div class="stats-grid">' +
         statCard('Status', s.status === 'active' ? 'Active' : 'Completed', '', '') +
         statCard('Duration', dur, '', '') +
@@ -651,135 +883,186 @@
         statCard('Cost', formatCost(s.total_cost), '', '') +
         '</div>';
 
-      if (s.summary) {
-        html += '<div class="card"><div class="card-header"><h3>Summary</h3></div><p>' + esc(s.summary) + '</p></div>';
-      }
-
+      if (s.summary) html += '<div class="card"><div class="card-header"><h3>Summary</h3></div><p>' + esc(s.summary) + '</p></div>';
       html += '<div class="card"><div class="card-header"><h3>Working Directory</h3></div><div class="code-block"><span>' + esc(s.working_dir) + '</span><button class="copy-btn" onclick="window.hcCopy(\'' + esc(s.working_dir) + '\')">Copy</button></div></div>';
-
       html += '<div class="grid-2">';
 
-      // File changes
+      // Files
       html += '<div class="card"><div class="card-header"><h3>File Changes</h3><span class="badge badge-blue">' + (data.files ? data.files.length : 0) + '</span></div>';
       if (data.files && data.files.length) {
         html += '<div class="table-wrap"><table><tr><th>File</th><th>Action</th><th>+/-</th><th>Time</th></tr>';
         data.files.forEach(function (f) {
           var color = f.action === 'create' ? 'var(--green)' : f.action === 'delete' ? 'var(--red)' : 'var(--accent)';
-          var fname = (f.file_path || '').split('/').pop();
-          html += '<tr><td class="mono truncate" title="' + esc(f.file_path) + '">' + esc(fname) + '</td><td style="color:' + color + '">' + f.action + '</td><td class="mono"><span style="color:var(--green)">+' + f.lines_added + '</span> <span style="color:var(--red)">-' + f.lines_removed + '</span></td><td class="muted">' + shortTime(f.timestamp) + '</td></tr>';
+          html += '<tr><td class="mono truncate" title="' + esc(f.file_path) + '">' + esc((f.file_path || '').split('/').pop()) + '</td><td style="color:' + color + '">' + f.action + '</td><td class="mono"><span style="color:var(--green)">+' + f.lines_added + '</span> <span style="color:var(--red)">-' + f.lines_removed + '</span></td><td class="muted">' + shortTime(f.timestamp) + '</td></tr>';
         });
         html += '</table></div>';
-      } else {
-        html += '<p class="muted" style="padding:16px 0">No file changes recorded.</p>';
-      }
+      } else { html += '<p class="muted" style="padding:16px 0">No file changes recorded.</p>'; }
       html += '</div>';
 
-      // Tool calls
+      // Tools
       html += '<div class="card"><div class="card-header"><h3>Tool Calls</h3><span class="badge badge-blue">' + (data.tools ? data.tools.length : 0) + '</span></div>';
       if (data.tools && data.tools.length) {
         html += '<div class="table-wrap"><table><tr><th>Tool</th><th>Status</th><th>Duration</th><th>Time</th></tr>';
         data.tools.slice(0, 50).forEach(function (t) {
-          var badge = t.success ? '<span class="badge badge-green">OK</span>' : '<span class="badge badge-red">Failed</span>';
-          html += '<tr><td class="mono">' + esc(t.tool_name) + '</td><td>' + badge + '</td><td class="mono">' + formatDuration(t.duration_ms) + '</td><td class="muted">' + shortTime(t.timestamp) + '</td></tr>';
+          html += '<tr><td class="mono">' + esc(t.tool_name) + '</td><td>' + (t.success ? '<span class="badge badge-green">OK</span>' : '<span class="badge badge-red">Failed</span>') + '</td><td class="mono">' + formatDuration(t.duration_ms) + '</td><td class="muted">' + shortTime(t.timestamp) + '</td></tr>';
         });
-        if (data.tools.length > 50) {
-          html += '<tr><td colspan="4" class="muted" style="text-align:center">... and ' + (data.tools.length - 50) + ' more</td></tr>';
-        }
+        if (data.tools.length > 50) html += '<tr><td colspan="4" class="muted" style="text-align:center">... and ' + (data.tools.length - 50) + ' more</td></tr>';
         html += '</table></div>';
-      } else {
-        html += '<p class="muted" style="padding:16px 0">No tool calls recorded.</p>';
-      }
-      html += '</div>';
-
-      html += '</div>';
+      } else { html += '<p class="muted" style="padding:16px 0">No tool calls recorded.</p>'; }
+      html += '</div></div>';
 
       // Timeline
       if (data.events && data.events.length) {
-        html += '<div class="card"><div class="card-header"><h3>Event Timeline</h3><span class="badge badge-blue">' + data.events.length + ' events</span></div>';
-        html += '<div class="timeline">';
-        var showCount = Math.min(data.events.length, 30);
-        data.events.slice(0, showCount).forEach(function (ev) {
-          var evData = {};
-          try { evData = JSON.parse(ev.data); } catch(e) {}
+        html += '<div class="card"><div class="card-header"><h3>Event Timeline</h3><span class="badge badge-blue">' + data.events.length + '</span></div><div class="timeline">';
+        data.events.slice(0, 30).forEach(function (ev) {
+          var evData = {}; try { evData = JSON.parse(ev.data); } catch (e) {}
           var cls = ev.type === 'tool_call' ? 'tool' : ev.type === 'file_change' ? 'file' : 'token';
           var desc = ev.type === 'tool_call' ? (evData.tool || 'tool') + (evData.success === false ? ' (failed)' : '') + ' — ' + formatDuration(evData.duration) :
                      ev.type === 'file_change' ? (evData.action || '') + ': ' + ((evData.file || '').split('/').pop()) :
                      'Token usage: ' + formatNum(ev.tokens_used);
           html += '<div class="timeline-item ' + cls + '"><div class="timeline-time">' + shortTime(ev.timestamp) + '</div>' + esc(desc) + '</div>';
         });
-        if (data.events.length > showCount) {
-          html += '<div class="timeline-item" style="color:var(--text-muted)">... and ' + (data.events.length - showCount) + ' more events</div>';
-        }
         html += '</div></div>';
       }
 
       html += '<div style="margin-top:16px"><a href="#" onclick="event.preventDefault();window.navigateToPage(\'sessions\')" style="color:var(--accent)">&larr; Back to sessions</a></div>';
-
       main.innerHTML = html;
     });
   };
 
   window.navigateToPage = navigateToPage;
+  window.toggleTheme = toggleTheme;
+
+  // ── Session Comparison ─────────────────────────────────────────────────
+
+  function renderCompare() {
+    if (compareIds.length !== 2) {
+      main.innerHTML = '<div class="page-header"><h2>Session Comparison</h2><p>Select 2 sessions from the Sessions page to compare.</p></div>' +
+        '<div class="card"><div class="empty-state"><div class="icon">&#128203;</div><h3>No sessions selected</h3><p>Go to Sessions, check 2 boxes, and click Compare.</p></div></div>';
+      return;
+    }
+
+    main.innerHTML = '<div class="page-header"><h2>Session Comparison</h2><p class="mono">' + esc(compareIds[0]) + ' vs ' + esc(compareIds[1]) + '</p></div>' + skeleton('stats');
+
+    Promise.all([api('/api/sessions/' + compareIds[0]), api('/api/sessions/' + compareIds[1])]).then(function (results) {
+      var a = results[0], b = results[1];
+      if (!a || !b || !a.session || !b.session) { showNotification('Could not load sessions', 'error'); return; }
+      var sa = a.session, sb = b.session;
+
+      function delta(va, vb, fmt) {
+        var diff = vb - va;
+        var cls = diff > 0 ? 'up' : diff < 0 ? 'down' : '';
+        return '<div class="change ' + cls + '">' + (diff > 0 ? '+' : '') + fmt(diff) + '</div>';
+      }
+
+      var html = '<div class="compare-grid"><div class="compare-col">';
+      html += '<div class="card"><div class="card-header"><h3>Session A</h3></div>';
+      html += '<div class="mono muted" style="padding:0 0 8px">' + esc(sa.id) + '</div>';
+      html += '<div class="settings-group">' +
+        compareRow('Status', sa.status) + compareRow('Tool Calls', sa.tool_calls) +
+        compareRow('Files Changed', sa.files_changed) + compareRow('Tokens', formatNum(sa.total_tokens)) +
+        compareRow('Cost', formatCost(sa.total_cost)) + '</div></div></div>';
+
+      html += '<div class="compare-col">';
+      html += '<div class="card"><div class="card-header"><h3>Session B</h3></div>';
+      html += '<div class="mono muted" style="padding:0 0 8px">' + esc(sb.id) + '</div>';
+      html += '<div class="settings-group">' +
+        compareRow('Status', sb.status) + compareRow('Tool Calls', sb.tool_calls + ' ' + delta(sa.tool_calls, sb.tool_calls, function (v) { return '' + v; }).replace(/<[^>]+>/g, '')) +
+        compareRow('Files Changed', sb.files_changed) + compareRow('Tokens', formatNum(sb.total_tokens)) +
+        compareRow('Cost', formatCost(sb.total_cost)) + '</div></div></div></div>';
+
+      // Tool overlap
+      var toolsA = {}, toolsB = {};
+      (a.tools || []).forEach(function (t) { toolsA[t.tool_name] = (toolsA[t.tool_name] || 0) + 1; });
+      (b.tools || []).forEach(function (t) { toolsB[t.tool_name] = (toolsB[t.tool_name] || 0) + 1; });
+      var allTools = Object.keys(Object.assign({}, toolsA, toolsB)).sort();
+
+      html += '<div class="card"><div class="card-header"><h3>Tool Comparison</h3></div><div class="table-wrap"><table><tr><th>Tool</th><th>Session A</th><th>Session B</th><th>Diff</th></tr>';
+      allTools.forEach(function (tool) {
+        var ca = toolsA[tool] || 0, cb = toolsB[tool] || 0;
+        var diffVal = cb - ca;
+        var diffClass = diffVal > 0 ? 'style="color:var(--green)"' : diffVal < 0 ? 'style="color:var(--red)"' : '';
+        html += '<tr><td class="mono">' + esc(tool) + '</td><td>' + ca + '</td><td>' + cb + '</td><td ' + diffClass + '>' + (diffVal > 0 ? '+' : '') + diffVal + '</td></tr>';
+      });
+      html += '</table></div></div>';
+
+      html += '<div style="margin-top:16px"><a href="#" onclick="event.preventDefault();window.navigateToPage(\'sessions\')" style="color:var(--accent)">&larr; Back to sessions</a></div>';
+      main.innerHTML = html;
+    });
+  }
+
+  function compareRow(label, value) {
+    return '<div class="settings-row"><div class="settings-label">' + label + '</div><div class="settings-value">' + value + '</div></div>';
+  }
 
   // ── Tools Page ─────────────────────────────────────────────────────────
 
   function renderTools() {
-    main.innerHTML =
+    main.innerHTML = filterBar() +
       '<div class="page-header"><h2>Tool Analytics</h2><p>Breakdown of tool usage across all sessions</p></div>' +
-      skeleton('chart') +
-      '<div class="grid-2">' + skeleton('table') + skeleton('table') + '</div>';
+      '<div class="grid-2">' + skeleton('chart') + skeleton('chart') + '</div>' +
+      skeleton('table');
 
-    api('/api/tools?limit=30').then(function (data) {
+    api(appendFilters('/api/tools?limit=30')).then(function (data) {
       if (!data || !data.tools || !data.tools.length) {
-        main.innerHTML = '<div class="page-header"><h2>Tool Analytics</h2><p>Breakdown of tool usage across all sessions</p></div>' +
-          '<div class="card"><div class="empty-state"><div class="icon">&#9881;</div><h3>No tool data yet</h3><p>Tool analytics will populate as you use Claude Code.</p></div></div>';
+        main.innerHTML = filterBar() + '<div class="page-header"><h2>Tool Analytics</h2></div>' +
+          '<div class="card"><div class="empty-state"><div class="icon">&#9881;</div><h3>No tool data yet</h3></div></div>';
         return;
       }
 
-      var chartHtml = '<div class="card"><div class="card-header"><h3>Usage Distribution</h3></div><div class="chart-container"><canvas id="tools-chart"></canvas></div></div>';
-
-      var colors = ['#f59e0b', '#3b82f6', '#22c55e', '#a78bfa', '#ef4444', '#06b6d4', '#ec4899', '#84cc16', '#f97316'];
+      var colors = ['#f59e0b', '#3b82f6', '#22c55e', '#a78bfa', '#ef4444', '#06b6d4', '#ec4899', '#84cc16', '#f97316', '#14b8a6', '#f43f5e', '#8b5cf6'];
       var maxCount = data.tools[0].count;
 
-      var barsHtml = '<div class="card"><div class="card-header"><h3>Tool Usage</h3></div>';
+      // Donut chart
+      var donutHtml = '<div class="card"><div class="card-header"><h3>Distribution</h3></div><div class="chart-container"><canvas id="tools-donut"></canvas></div>';
+      donutHtml += '<div class="donut-legend">';
+      data.tools.slice(0, 8).forEach(function (t, i) {
+        donutHtml += '<div class="chart-legend-item"><div class="chart-legend-dot" style="background:' + colors[i % colors.length] + '"></div> ' + esc(t.tool_name) + ' (' + t.count + ')</div>';
+      });
+      donutHtml += '</div></div>';
+
+      // Bar chart
+      var barHtml = '<div class="card"><div class="card-header"><h3>Usage Bars</h3></div>';
       data.tools.forEach(function (t, i) {
         var pct = maxCount > 0 ? (t.count / maxCount * 100) : 0;
-        var c = colors[i % colors.length];
-        barsHtml += '<div class="tool-row"><div class="tool-name">' + esc(t.tool_name) + '</div><div class="tool-bar"><div class="tool-fill" style="width:' + pct + '%;background:linear-gradient(90deg,' + c + ',' + c + '88)"></div></div><div class="tool-count">' + t.count + ' calls</div></div>';
+        barHtml += '<div class="tool-row"><div class="tool-name">' + esc(t.tool_name) + '</div><div class="tool-bar"><div class="tool-fill" style="width:' + pct + '%;background:linear-gradient(90deg,' + colors[i % colors.length] + ',' + colors[i % colors.length] + '88)"></div></div><div class="tool-count">' + t.count + '</div></div>';
       });
-      barsHtml += '</div>';
+      barHtml += '</div>';
 
-      var tableHtml = '<div class="card"><div class="card-header"><h3>Performance</h3></div><div class="table-wrap"><table><tr><th>Tool</th><th>Total Calls</th><th>Avg Duration</th><th>Success Rate</th></tr>';
+      // Performance table
+      var tableHtml = '<div class="card"><div class="card-header"><h3>Performance</h3><button class="btn btn-small btn-outline" onclick="window.exportTools()">Export CSV</button></div><div class="table-wrap"><table><tr><th>Tool</th><th>Calls</th><th>Success</th><th>Failed</th><th>Avg Duration</th><th>Success Rate</th></tr>';
       data.tools.forEach(function (t) {
-        var rate = t.total_count > 0 ? ((t.success_count || t.count) / (t.total_count || t.count) * 100).toFixed(1) + '%' : '-';
-        var rateColor = 'var(--green)';
-        if (t.total_count > 0) {
-          var pctVal = (t.success_count || t.count) / (t.total_count || t.count) * 100;
-          if (pctVal < 90) rateColor = 'var(--red)';
-          else if (pctVal < 95) rateColor = 'var(--accent)';
-        }
-        tableHtml += '<tr><td class="mono">' + esc(t.tool_name) + '</td><td>' + t.count + '</td><td class="mono">' + formatDuration(Math.round(t.avg_duration || 0)) + '</td><td class="mono" style="color:' + rateColor + '">' + rate + '</td></tr>';
+        var rate = t.success_rate || (t.count > 0 ? '100.0' : '-');
+        var rateNum = parseFloat(rate);
+        var rateColor = rateNum >= 95 ? 'var(--green)' : rateNum >= 90 ? 'var(--accent)' : 'var(--red)';
+        tableHtml += '<tr><td class="mono">' + esc(t.tool_name) + '</td><td>' + t.count + '</td><td style="color:var(--green)">' + (t.success_count || t.count) + '</td><td style="color:var(--red)">' + (t.fail_count || 0) + '</td><td class="mono">' + formatDuration(Math.round(t.avg_duration || 0)) + '</td><td class="mono" style="color:' + rateColor + '">' + rate + '%</td></tr>';
       });
       tableHtml += '</table></div></div>';
 
-      main.innerHTML = '<div class="page-header"><h2>Tool Analytics</h2><p>Breakdown of tool usage across all sessions</p></div>' +
-        chartHtml + '<div class="grid-2">' + barsHtml + tableHtml + '</div>';
+      main.innerHTML = filterBar() + '<div class="page-header"><h2>Tool Analytics</h2><p>Breakdown of tool usage across all sessions</p></div>' +
+        '<div class="grid-2">' + donutHtml + barHtml + '</div>' + tableHtml;
 
-      drawBarChart('tools-chart',
-        data.tools.slice(0, 12).map(function (t) { return t.tool_name; }),
-        [{ data: data.tools.slice(0, 12).map(function (t) { return t.count; }), color: '#f59e0b', colorEnd: '#d97706' }]
-      );
+      drawDonutChart('tools-donut', data.tools.slice(0, 8).map(function (t, i) {
+        return { value: t.count, color: colors[i % colors.length], label: t.tool_name };
+      }));
     });
   }
+
+  window.exportTools = function () {
+    api(appendFilters('/api/tools?limit=50')).then(function (data) {
+      if (!data || !data.tools) return;
+      var rows = data.tools.map(function (t) { return [t.tool_name, t.count, t.success_count || t.count, t.fail_count || 0, Math.round(t.avg_duration || 0), t.success_rate || '100']; });
+      downloadFile(csvFromArray(['Tool', 'Calls', 'Success', 'Failed', 'Avg Duration (ms)', 'Success Rate (%)'], rows), 'hivecode-tools-' + new Date().toISOString().slice(0, 10) + '.csv', 'text/csv');
+      showNotification('Tools exported', 'success');
+    });
+  };
 
   // ── Files Page ─────────────────────────────────────────────────────────
 
   function renderFiles() {
-    main.innerHTML =
+    main.innerHTML = filterBar() +
       '<div class="page-header"><h2>File Changes</h2><p>All files modified across sessions</p></div>' +
-      '<div class="input-row">' +
-        '<input class="search-input" id="file-search" placeholder="Search files...">' +
-      '</div>' +
+      '<div class="input-row"><input class="search-input" id="file-search" placeholder="Search files..."></div>' +
       '<div class="card" id="files-content">' + skeleton('table') + '</div>';
 
     var fileTimeout;
@@ -791,20 +1074,17 @@
   }
 
   function loadFiles() {
-    api('/api/files?limit=200').then(function (data) {
+    api(appendFilters('/api/files?limit=200')).then(function (data) {
       if (!data) return;
       var el = document.getElementById('files-content');
       if (!el) return;
       var files = data.files || [];
-
       var searchEl = document.getElementById('file-search');
       var q = searchEl ? searchEl.value.toLowerCase() : '';
-      if (q) {
-        files = files.filter(function (f) { return (f.file_path || '').toLowerCase().includes(q); });
-      }
+      if (q) files = files.filter(function (f) { return (f.file_path || '').toLowerCase().includes(q); });
 
       if (!files.length) {
-        el.innerHTML = '<div class="empty-state"><div class="icon">&#9998;</div><h3>No file changes found</h3><p>' + (q ? 'Try a different search.' : 'File modifications will be tracked here.') + '</p></div>';
+        el.innerHTML = '<div class="empty-state"><div class="icon">&#9998;</div><h3>No file changes found</h3></div>';
         return;
       }
 
@@ -814,22 +1094,34 @@
         html += '<tr><td class="mono truncate" title="' + esc(f.file_path) + '">' + esc(f.file_path) + '</td><td><span class="badge ' + badge + '">' + f.action + '</span></td><td class="mono"><span style="color:var(--green)">+' + f.lines_added + '</span> <span style="color:var(--red)">-' + f.lines_removed + '</span></td><td class="mono muted" style="cursor:pointer" onclick="window.showSession(\'' + esc(f.session_id) + '\')">' + esc((f.session_id || '').slice(0, 14)) + '</td><td class="muted">' + timeAgo(f.timestamp) + '</td></tr>';
       });
       html += '</table></div>';
+      html += '<div class="table-actions"><button class="btn btn-small btn-outline" onclick="window.exportFiles()">Export CSV</button></div>';
       el.innerHTML = html;
     });
   }
 
+  window.exportFiles = function () {
+    api(appendFilters('/api/files?limit=999')).then(function (data) {
+      if (!data || !data.files) return;
+      var rows = data.files.map(function (f) { return [f.file_path, f.action, f.lines_added, f.lines_removed, f.session_id, f.timestamp]; });
+      downloadFile(csvFromArray(['File', 'Action', 'Lines Added', 'Lines Removed', 'Session', 'Timestamp'], rows), 'hivecode-files-' + new Date().toISOString().slice(0, 10) + '.csv', 'text/csv');
+      showNotification('Files exported', 'success');
+    });
+  };
+
   // ── Costs Page ─────────────────────────────────────────────────────────
 
   function renderCosts() {
-    main.innerHTML =
+    main.innerHTML = filterBar() +
       '<div class="page-header"><h2>Cost Tracking</h2><p>API token usage and estimated costs</p></div>' +
+      '<div id="budget-section"></div>' +
       skeleton('stats') +
       '<div class="grid-2">' + skeleton('chart') + skeleton('chart') + '</div>' +
       '<div class="card" id="cost-daily">' + skeleton('table') + '</div>';
 
-    Promise.all([api('/api/stats'), api('/api/daily?days=30')]).then(function (results) {
-      var s = results[0];
-      var daily = results[1];
+    loadBudget();
+
+    Promise.all([api(appendFilters('/api/stats')), api(appendFilters('/api/daily?days=30'))]).then(function (results) {
+      var s = results[0], daily = results[1];
       if (!s || !daily) return;
       var t = s.totals || {};
 
@@ -839,22 +1131,17 @@
         statCard('Avg Cost/Session', t.total_sessions > 0 ? formatCostShort(t.total_cost / t.total_sessions) : '$0.00', '', '') +
         statCard('Avg Tokens/Session', t.total_sessions > 0 ? formatNum(Math.round(t.total_tokens / t.total_sessions)) : '0', '', '');
 
-      var chartsContainer = document.querySelector('.grid-2');
       if (daily.stats && daily.stats.length) {
         var sorted = daily.stats.slice().reverse();
         var labels = sorted.map(function (d) { return d.date.slice(5); });
-
-        chartsContainer.innerHTML =
-          '<div class="card"><div class="card-header"><h3>Daily Cost Trend</h3></div><div class="chart-container"><canvas id="cost-chart"></canvas></div>' +
-            '<div class="chart-legend"><div class="chart-legend-item"><div class="chart-legend-dot" style="background:#f59e0b"></div> Cost ($)</div></div></div>' +
-          '<div class="card"><div class="card-header"><h3>Daily Token Usage</h3></div><div class="chart-container"><canvas id="token-chart"></canvas></div>' +
-            '<div class="chart-legend"><div class="chart-legend-item"><div class="chart-legend-dot" style="background:#a78bfa"></div> Tokens</div></div></div>';
-
+        document.querySelector('.grid-2').innerHTML =
+          '<div class="card"><div class="card-header"><h3>Daily Cost Trend</h3></div><div class="chart-container"><canvas id="cost-chart"></canvas></div><div class="chart-legend"><div class="chart-legend-item"><div class="chart-legend-dot" style="background:#f59e0b"></div> Cost ($)</div></div></div>' +
+          '<div class="card"><div class="card-header"><h3>Daily Token Usage</h3></div><div class="chart-container"><canvas id="token-chart"></canvas></div><div class="chart-legend"><div class="chart-legend-item"><div class="chart-legend-dot" style="background:#a78bfa"></div> Tokens</div></div></div>';
         drawLineChart('cost-chart', labels, [{ data: sorted.map(function (d) { return d.total_cost; }), color: '#f59e0b' }]);
         drawLineChart('token-chart', labels, [{ data: sorted.map(function (d) { return d.total_tokens; }), color: '#a78bfa' }]);
 
         var el = document.getElementById('cost-daily');
-        var html = '<div class="card-header"><h3>Daily Breakdown</h3></div><div class="table-wrap"><table><tr><th>Date</th><th>Sessions</th><th>Tokens</th><th>Cost</th><th>Tool Calls</th><th>Files</th></tr>';
+        var html = '<div class="card-header"><h3>Daily Breakdown</h3><button class="btn btn-small btn-outline" onclick="window.exportCosts()">Export CSV</button></div><div class="table-wrap"><table><tr><th>Date</th><th>Sessions</th><th>Tokens</th><th>Cost</th><th>Tool Calls</th><th>Files</th></tr>';
         daily.stats.forEach(function (d) {
           html += '<tr><td>' + d.date + '</td><td>' + d.sessions + '</td><td class="mono">' + formatNum(d.total_tokens) + '</td><td class="mono">' + formatCost(d.total_cost) + '</td><td>' + d.tool_calls + '</td><td>' + d.files_changed + '</td></tr>';
         });
@@ -864,174 +1151,231 @@
     });
   }
 
+  function loadBudget() {
+    api('/api/budget').then(function (data) {
+      if (!data) return;
+      var el = document.getElementById('budget-section');
+      if (!el) return;
+      var html = '<div class="card"><div class="card-header"><h3>Budget</h3></div><div class="budget-grid">';
+
+      html += budgetMeter('Daily', data.daily.budget, data.daily.spent, data.daily.pct);
+      html += budgetMeter('Monthly', data.monthly.budget, data.monthly.spent, data.monthly.pct);
+
+      html += '</div><div class="budget-edit">' +
+        '<label>Daily limit: $<input type="number" id="budget-daily" value="' + (data.daily.budget || '') + '" step="0.01" min="0" placeholder="0"></label>' +
+        '<label>Monthly limit: $<input type="number" id="budget-monthly" value="' + (data.monthly.budget || '') + '" step="0.01" min="0" placeholder="0"></label>' +
+        '<button class="btn btn-small" onclick="window.saveBudget()">Save</button>' +
+        '</div></div>';
+      el.innerHTML = html;
+    });
+  }
+
+  function budgetMeter(label, budget, spent, pct) {
+    if (!budget) return '<div class="budget-item"><div class="budget-label">' + label + '</div><div class="muted">No budget set</div></div>';
+    var cls = pct >= 90 ? 'danger' : pct >= 70 ? 'warning' : 'ok';
+    return '<div class="budget-item"><div class="budget-label">' + label + ': ' + formatCostShort(spent) + ' / ' + formatCostShort(budget) + '</div>' +
+      '<div class="budget-bar-track"><div class="budget-bar-fill ' + cls + '" style="width:' + Math.min(pct, 100) + '%"></div></div>' +
+      '<div class="budget-pct ' + cls + '">' + pct + '%</div></div>';
+  }
+
+  window.saveBudget = function () {
+    var d = parseFloat(document.getElementById('budget-daily').value) || 0;
+    var m = parseFloat(document.getElementById('budget-monthly').value) || 0;
+    apiPost('/api/budget', { daily: d, monthly: m }).then(function () {
+      showNotification('Budget saved', 'success');
+      loadBudget();
+    });
+  };
+
+  window.exportCosts = function () {
+    api(appendFilters('/api/daily?days=365')).then(function (data) {
+      if (!data || !data.stats) return;
+      var rows = data.stats.map(function (d) { return [d.date, d.sessions, d.total_tokens, d.total_cost, d.tool_calls, d.files_changed]; });
+      downloadFile(csvFromArray(['Date', 'Sessions', 'Tokens', 'Cost', 'Tool Calls', 'Files Changed'], rows), 'hivecode-costs-' + new Date().toISOString().slice(0, 10) + '.csv', 'text/csv');
+      showNotification('Costs exported', 'success');
+    });
+  };
+
   // ── Activity Feed ──────────────────────────────────────────────────────
 
   function renderFeed() {
     var html = '<div class="page-header"><h2>Activity Feed</h2><p>Live stream of all Claude Code activity</p></div>';
-
     if (!feedItems.length) {
-      html += '<div class="card"><div class="empty-state"><div class="icon">&#9889;</div><h3>Waiting for activity...</h3><p>Events will stream here in real-time as Claude Code works.</p></div></div>';
+      html += '<div class="card"><div class="empty-state"><div class="icon">&#9889;</div><h3>Waiting for activity...</h3><p>Events will stream here in real-time.</p></div></div>';
       main.innerHTML = html;
       return;
     }
-
-    html += '<div class="card"><div class="card-header"><h3>Live Events</h3><span class="badge badge-green">' + feedItems.length + ' events</span></div><div class="feed" id="live-feed">';
-    feedItems.slice(0, 100).forEach(function (item) {
-      html += feedItemHtml(item);
-    });
+    html += '<div class="card"><div class="card-header"><h3>Live Events</h3><span class="badge badge-green">' + feedItems.length + '</span></div><div class="feed">';
+    feedItems.slice(0, 100).forEach(function (item) { html += feedItemHtml(item); });
     html += '</div></div>';
     main.innerHTML = html;
   }
 
   function feedItemHtml(item) {
-    var iconClass = 'session';
-    var icon = '&#9654;';
-    var title = item.type;
-    var detail = '';
-
+    var iconClass = 'session', icon = '&#9654;', title = item.type, detail = '';
     if (item.type === 'tool:call') {
-      iconClass = 'tool';
-      icon = '&#9881;';
-      title = item.data.tool;
-      detail = (item.data.success ? 'OK' : 'Failed') + (item.data.duration ? ' — ' + formatDuration(item.data.duration) : '') + (item.data.tokens ? ' — ~' + item.data.tokens + ' tokens' : '');
+      iconClass = 'tool'; icon = '&#9881;'; title = item.data.tool;
+      detail = (item.data.success ? 'OK' : 'Failed') + (item.data.duration ? ' — ' + formatDuration(item.data.duration) : '');
     } else if (item.type === 'file:change') {
-      iconClass = 'file';
-      icon = '&#9998;';
-      title = item.data.action + ': ' + (item.data.file || '').split('/').pop();
-      detail = item.data.file + (item.data.added ? ' +' + item.data.added : '') + (item.data.removed ? ' -' + item.data.removed : '');
+      iconClass = 'file'; icon = '&#9998;'; title = item.data.action + ': ' + (item.data.file || '').split('/').pop();
+      detail = item.data.file;
     } else if (item.type === 'tokens:used') {
-      iconClass = 'token';
-      icon = '&#36;';
-      title = 'Token usage';
-      detail = formatNum(item.data.input + item.data.output) + ' tokens — ' + formatCost(item.data.cost) + (item.data.model ? ' (' + item.data.model + ')' : '');
-    } else if (item.type === 'session:start') {
-      title = 'Session started';
-      detail = item.data.id;
-    } else if (item.type === 'session:end') {
-      title = 'Session ended';
-      detail = item.data.summary || item.data.id;
-    }
-
+      iconClass = 'token'; icon = '&#36;'; title = 'Token usage';
+      detail = formatNum(item.data.input + item.data.output) + ' tokens — ' + formatCost(item.data.cost);
+    } else if (item.type === 'session:start') { title = 'Session started'; detail = item.data.id; }
+    else if (item.type === 'session:end') { title = 'Session ended'; detail = item.data.summary || item.data.id; }
     return '<div class="feed-item"><div class="feed-time">' + shortTime(item.timestamp) + '</div><div class="feed-icon ' + iconClass + '">' + icon + '</div><div class="feed-content"><div class="title">' + esc(title) + '</div><div class="detail">' + esc(detail) + '</div></div></div>';
   }
 
   // ── Settings Page ─────────────────────────────────────────────────────
 
-  var mcpConfigText = '{\n  "hivecode": {\n    "command": "node",\n    "args": ["PATH_TO_HIVECODE/src/mcp-server.js"],\n    "env": {}\n  }\n}';
-
   function renderSettings() {
     var html = '<div class="page-header"><h2>Settings</h2><p>HiveCode configuration and data management</p></div>';
 
+    // MCP Config
     html += '<div class="card"><div class="card-header"><h3>MCP Server Configuration</h3></div>';
-    html += '<p class="muted" style="margin-bottom:12px">Add this to your Claude Code MCP settings to enable automatic tracking:</p>';
-    html += '<div class="code-block-wrapper"><div class="code-block"><pre>' +
-      '<span class="comment">// ~/.claude/settings.json → mcpServers</span>\n' +
-      '{\n' +
-      '  <span class="key">"hivecode"</span>: {\n' +
-      '    <span class="key">"command"</span>: <span class="str">"node"</span>,\n' +
-      '    <span class="key">"args"</span>: [<span class="str">"PATH_TO_HIVECODE/src/mcp-server.js"</span>],\n' +
-      '    <span class="key">"env"</span>: {}\n' +
-      '  }\n' +
-      '}' +
-      '</pre></div><button class="copy-btn" onclick="window.hcCopy(window.mcpConfigText)">Copy</button></div></div>';
+    html += '<p class="muted" style="margin-bottom:12px">Add this to your Claude Code MCP settings:</p>';
+    html += '<div class="code-block-wrapper"><div class="code-block"><pre><span class="comment">// ~/.claude/settings.json → mcpServers</span>\n{\n  <span class="key">"hivecode"</span>: {\n    <span class="key">"command"</span>: <span class="str">"node"</span>,\n    <span class="key">"args"</span>: [<span class="str">"PATH_TO_HIVECODE/src/mcp-server.js"</span>],\n    <span class="key">"env"</span>: {}\n  }\n}</pre></div><button class="copy-btn" onclick="window.hcCopy(window.mcpConfigText)">Copy</button></div></div>';
 
-    html += '<div class="card"><div class="card-header"><h3>Dashboard</h3></div>';
-    html += '<div class="settings-group">';
-    html += settingsRow('Version', '1.2.0');
+    // Dashboard Info
+    html += '<div class="card"><div class="card-header"><h3>Dashboard</h3></div><div class="settings-group">';
+    html += settingsRow('Version', '2.0.0');
     html += settingsRow('Port', location.port || '3800');
     html += settingsRow('Database', 'SQLite (local)');
-    html += settingsRow('Data Location', './data/hivecode.db');
+    html += settingsRow('Theme', '<button class="btn btn-small btn-outline" onclick="window.hcToggleTheme()">' + (theme === 'dark' ? 'Switch to Light' : 'Switch to Dark') + '</button>');
     html += '</div></div>';
 
-    html += '<div class="card"><div class="card-header"><h3>Available MCP Tools</h3></div>';
-    html += '<div class="table-wrap"><table><tr><th>Tool</th><th>Description</th></tr>';
-    var tools = [
-      ['hivecode_start_session', 'Start tracking a new Claude Code session'],
-      ['hivecode_log_tool', 'Log a tool call for analytics'],
-      ['hivecode_log_file', 'Log a file change'],
-      ['hivecode_log_tokens', 'Log token usage for cost tracking'],
-      ['hivecode_end_session', 'End the current tracking session'],
-      ['hivecode_stats', 'Get dashboard statistics'],
-    ];
-    tools.forEach(function (t) {
+    // Notification Preferences
+    html += '<div class="card"><div class="card-header"><h3>Notifications</h3></div><div class="settings-group">';
+    html += notifToggle('session', 'Session start/end');
+    html += notifToggle('tool_fail', 'Tool failures');
+    html += notifToggle('budget', 'Budget warnings');
+    html += notifToggle('file', 'File changes');
+    html += notifToggle('browser', 'Browser notifications');
+    html += '</div></div>';
+
+    // Database Maintenance
+    html += '<div class="card" id="db-info"><div class="card-header"><h3>Database</h3></div><div class="settings-group"><div class="skeleton-line w60"></div></div></div>';
+
+    // MCP Tools
+    html += '<div class="card"><div class="card-header"><h3>MCP Tools</h3></div><div class="table-wrap"><table><tr><th>Tool</th><th>Description</th></tr>';
+    [['hivecode_start_session', 'Start tracking a session'], ['hivecode_log_tool', 'Log a tool call'],
+     ['hivecode_log_file', 'Log a file change'], ['hivecode_log_tokens', 'Log token usage'],
+     ['hivecode_end_session', 'End current session'], ['hivecode_stats', 'Get dashboard stats']
+    ].forEach(function (t) {
       html += '<tr><td class="mono" style="color:var(--accent)">' + t[0] + '</td><td class="muted">' + t[1] + '</td></tr>';
     });
     html += '</table></div></div>';
 
-    html += '<div class="card"><div class="card-header"><h3>Keyboard Shortcuts</h3></div>';
-    html += '<div class="table-wrap"><table><tr><th>Key</th><th>Action</th></tr>';
+    // Keyboard Shortcuts
+    html += '<div class="card"><div class="card-header"><h3>Keyboard Shortcuts</h3></div><div class="table-wrap"><table><tr><th>Key</th><th>Action</th></tr>';
     html += '<tr><td class="mono">j / &darr;</td><td>Next page</td></tr>';
     html += '<tr><td class="mono">k / &uarr;</td><td>Previous page</td></tr>';
     html += '<tr><td class="mono">r</td><td>Refresh overview</td></tr>';
+    html += '<tr><td class="mono">/</td><td>Open search</td></tr>';
     html += '</table></div></div>';
 
-    html += '<div class="card"><div class="card-header"><h3>Data Management</h3></div>';
-    html += '<div class="settings-group">';
-    html += '<div class="settings-row"><div class="settings-label">Export Data<div class="desc">Download all session data as JSON</div></div><button class="btn btn-outline" id="btn-export" onclick="window.exportData(this)">Export JSON</button></div>';
-    html += '<div class="settings-row"><div class="settings-label">Seed Demo Data<div class="desc">Populate with realistic demo data for testing</div></div><button class="btn btn-outline" id="btn-seed" onclick="window.seedDemo(this)">Seed Data</button></div>';
-    html += '<div class="settings-row"><div class="settings-label">Clear All Data<div class="desc">Remove all sessions and analytics data</div></div><button class="btn btn-danger" id="btn-clear" onclick="window.clearData(this)">Clear Data</button></div>';
+    // Data Management
+    html += '<div class="card"><div class="card-header"><h3>Data Management</h3></div><div class="settings-group">';
+    html += '<div class="settings-row"><div class="settings-label">Export Data (JSON)<div class="desc">All sessions, stats, daily data</div></div><button class="btn btn-outline" onclick="window.exportData()">Export JSON</button></div>';
+    html += '<div class="settings-row"><div class="settings-label">Retention<div class="desc">Auto-delete data older than</div></div><select id="retention-select" class="filter-select" onchange="window.setRetention(this.value)"><option value="0">Never</option><option value="30">30 days</option><option value="90">90 days</option><option value="180">180 days</option><option value="365">1 year</option></select></div>';
+    html += '<div class="settings-row"><div class="settings-label">Seed Demo Data</div><button class="btn btn-outline" onclick="window.seedDemo(this)">Seed Data</button></div>';
+    html += '<div class="settings-row"><div class="settings-label">Clear All Data</div><button class="btn btn-danger" onclick="window.clearData(this)">Clear Data</button></div>';
+    html += '</div></div>';
+
+    // Print
+    html += '<div class="card"><div class="card-header"><h3>Reports</h3></div><div class="settings-group">';
+    html += '<div class="settings-row"><div class="settings-label">Print Report<div class="desc">Generate a printable dashboard report</div></div><button class="btn btn-outline" onclick="window.printReport()">Print Report</button></div>';
     html += '</div></div>';
 
     main.innerHTML = html;
-  }
 
-  window.mcpConfigText = mcpConfigText;
+    // Load DB info
+    api('/api/db/info').then(function (info) {
+      if (!info) return;
+      var el = document.getElementById('db-info');
+      if (!el) return;
+      el.innerHTML = '<div class="card-header"><h3>Database</h3></div><div class="settings-group">' +
+        settingsRow('DB Size', formatBytes(info.file_size + info.wal_size)) +
+        settingsRow('Sessions', formatNum(info.sessions)) +
+        settingsRow('Events', formatNum(info.events)) +
+        settingsRow('Tool Calls', formatNum(info.tool_calls)) +
+        settingsRow('File Changes', formatNum(info.file_changes)) +
+        '<div class="settings-row"><div class="settings-label">Optimize<div class="desc">Compact and optimize the database</div></div><button class="btn btn-small btn-outline" onclick="window.vacuumDb(this)">Vacuum</button></div>' +
+        '</div>';
+    });
+
+    // Load retention setting
+    api('/api/settings').then(function (s) {
+      if (!s) return;
+      var sel = document.getElementById('retention-select');
+      if (sel && s.retention_days) sel.value = s.retention_days;
+    });
+  }
 
   function settingsRow(label, value) {
-    return '<div class="settings-row"><div class="settings-label">' + label + '</div><div class="settings-value">' + esc(value) + '</div></div>';
+    return '<div class="settings-row"><div class="settings-label">' + label + '</div><div class="settings-value">' + value + '</div></div>';
   }
 
-  window.hcCopy = function (text) { copyToClipboard(text); };
+  function notifToggle(key, label) {
+    var checked = notifPrefs[key] ? ' checked' : '';
+    return '<div class="settings-row"><div class="settings-label">' + label + '</div><label class="toggle"><input type="checkbox"' + checked + ' onchange="window.setNotifPref(\'' + key + '\',this.checked)"><span class="toggle-slider"></span></label></div>';
+  }
 
-  window.exportData = function (btn) {
-    btn.disabled = true;
-    btn.textContent = 'Exporting...';
+  window.mcpConfigText = '{\n  "hivecode": {\n    "command": "node",\n    "args": ["PATH_TO_HIVECODE/src/mcp-server.js"],\n    "env": {}\n  }\n}';
+  window.hcCopy = function (text) { copyToClipboard(text); };
+  window.hcToggleTheme = toggleTheme;
+
+  window.setNotifPref = function (key, val) {
+    notifPrefs[key] = val;
+    localStorage.setItem('hc_notif_prefs', JSON.stringify(notifPrefs));
+    if (key === 'browser' && val && typeof Notification !== 'undefined' && Notification.permission === 'default') {
+      Notification.requestPermission();
+    }
+  };
+
+  window.setRetention = function (days) {
+    apiPost('/api/settings', { retention_days: days }).then(function () {
+      showNotification('Retention set to ' + (days === '0' ? 'never' : days + ' days'), 'success');
+    });
+  };
+
+  window.vacuumDb = function (btn) {
+    btn.disabled = true; btn.textContent = 'Optimizing...';
+    fetch('/api/db/vacuum', { method: 'POST' }).then(function (r) { return r.json(); }).then(function (data) {
+      showNotification('Database optimized' + (data.file_size ? ' — ' + formatBytes(data.file_size) : ''), 'success');
+      btn.disabled = false; btn.textContent = 'Vacuum';
+    });
+  };
+
+  window.exportData = function () {
     Promise.all([api('/api/sessions?limit=999'), api('/api/stats'), api('/api/daily?days=365')]).then(function (r) {
-      if (!r[0] || !r[1]) { btn.disabled = false; btn.textContent = 'Export JSON'; return; }
-      try {
-        var blob = new Blob([JSON.stringify({ sessions: r[0], stats: r[1], daily: r[2] }, null, 2)], { type: 'application/json' });
-        var a = document.createElement('a');
-        a.href = URL.createObjectURL(blob);
-        a.download = 'hivecode-export-' + new Date().toISOString().split('T')[0] + '.json';
-        document.body.appendChild(a);
-        a.click();
-        document.body.removeChild(a);
-        URL.revokeObjectURL(a.href);
-        showNotification('Data exported successfully', 'success');
-      } catch (e) {
-        showNotification('Export failed: ' + e.message, 'error');
-      }
-      btn.disabled = false;
-      btn.textContent = 'Export JSON';
+      if (!r[0] || !r[1]) return;
+      downloadFile(JSON.stringify({ sessions: r[0], stats: r[1], daily: r[2] }, null, 2), 'hivecode-export-' + new Date().toISOString().slice(0, 10) + '.json', 'application/json');
+      showNotification('Data exported', 'success');
     });
   };
 
   window.seedDemo = function (btn) {
-    if (!confirm('This will replace all current data with demo data. Continue?')) return;
-    btn.disabled = true;
-    btn.textContent = 'Seeding...';
-    fetch('/api/seed-demo', { method: 'POST' }).then(function (r) { return r.json(); }).then(function () {
-      showNotification('Demo data seeded successfully', 'success');
+    if (!confirm('This will add demo data. Continue?')) return;
+    btn.disabled = true; btn.textContent = 'Seeding...';
+    fetch('/api/seed-demo', { method: 'POST' }).then(function () {
+      showNotification('Demo data seeded', 'success');
       setTimeout(function () { location.reload(); }, 500);
-    }).catch(function () {
-      showNotification('Failed to seed data', 'error');
-      btn.disabled = false;
-      btn.textContent = 'Seed Data';
     });
   };
 
   window.clearData = function (btn) {
     if (!confirm('This will permanently delete ALL data. Are you sure?')) return;
-    btn.disabled = true;
-    btn.textContent = 'Clearing...';
-    fetch('/api/clear-data', { method: 'POST' }).then(function (r) { return r.json(); }).then(function () {
+    btn.disabled = true; btn.textContent = 'Clearing...';
+    fetch('/api/clear-data', { method: 'POST' }).then(function () {
       showNotification('All data cleared', 'success');
       setTimeout(function () { location.reload(); }, 500);
-    }).catch(function () {
-      showNotification('Failed to clear data', 'error');
-      btn.disabled = false;
-      btn.textContent = 'Clear Data';
     });
+  };
+
+  window.printReport = function () {
+    window.print();
   };
 
   // ── Update Checker ──────────────────────────────────────────────────
@@ -1041,61 +1385,31 @@
   function checkForUpdates() {
     api('/api/version/check').then(function (data) {
       if (!data || !data.update_available || updateDismissed === data.latest) return;
-      showUpdateBanner(data);
+      var existing = document.getElementById('update-banner');
+      if (existing) existing.remove();
+      var banner = document.createElement('div');
+      banner.id = 'update-banner';
+      banner.className = 'update-banner';
+      var changelogHtml = '';
+      if (data.changelog && data.changelog.length) {
+        changelogHtml = '<div class="update-changelog" id="update-changelog" style="display:none"><ul>';
+        data.changelog.forEach(function (c) { changelogHtml += '<li>' + esc(c) + '</li>'; });
+        changelogHtml += '</ul></div>';
+      }
+      banner.innerHTML =
+        '<div class="update-content"><div class="update-icon">&#9889;</div><div class="update-text"><strong>HiveCode v' + esc(data.latest) + ' available</strong><span class="update-sub">Current: v' + esc(data.current) + '</span></div><div class="update-actions">' +
+        '<button class="update-btn changelog-btn" onclick="document.getElementById(\'update-changelog\').style.display=document.getElementById(\'update-changelog\').style.display===\'none\'?\'block\':\'none\'">What\'s new</button>' +
+        '<button class="update-btn update-primary" onclick="window.showUpdateInstructions()">Update</button>' +
+        '<button class="update-btn dismiss-btn" onclick="window.dismissUpdate(\'' + esc(data.latest) + '\')">&#10005;</button></div></div>' + changelogHtml;
+      document.body.insertBefore(banner, document.body.firstChild);
     });
   }
 
-  function showUpdateBanner(data) {
-    var existing = document.getElementById('update-banner');
-    if (existing) existing.remove();
-
-    var banner = document.createElement('div');
-    banner.id = 'update-banner';
-    banner.className = 'update-banner';
-
-    var changelogHtml = '';
-    if (data.changelog && data.changelog.length) {
-      changelogHtml = '<div class="update-changelog" id="update-changelog" style="display:none"><ul>';
-      data.changelog.forEach(function (c) { changelogHtml += '<li>' + esc(c) + '</li>'; });
-      changelogHtml += '</ul></div>';
-    }
-
-    banner.innerHTML =
-      '<div class="update-content">' +
-        '<div class="update-icon">&#9889;</div>' +
-        '<div class="update-text">' +
-          '<strong>HiveCode v' + esc(data.latest) + ' is available!</strong>' +
-          '<span class="update-sub">You\'re on v' + esc(data.current) + (data.released ? ' — Released ' + esc(data.released) : '') + '</span>' +
-        '</div>' +
-        '<div class="update-actions">' +
-          '<button class="update-btn changelog-btn" onclick="document.getElementById(\'update-changelog\').style.display=document.getElementById(\'update-changelog\').style.display===\'none\'?\'block\':\'none\'">What\'s new</button>' +
-          '<button class="update-btn update-primary" onclick="window.showUpdateInstructions()">Update</button>' +
-          '<button class="update-btn dismiss-btn" onclick="window.dismissUpdate(\'' + esc(data.latest) + '\')">&#10005;</button>' +
-        '</div>' +
-      '</div>' +
-      changelogHtml;
-
-    document.body.insertBefore(banner, document.body.firstChild);
-    var mainEl = document.querySelector('.main');
-    if (mainEl) mainEl.style.paddingTop = '80px';
-    var sidebarEl = document.querySelector('.sidebar');
-    if (sidebarEl) sidebarEl.style.top = '56px';
-  }
-
-  window.dismissUpdate = function (version) {
-    sessionStorage.setItem('hc_update_dismissed', version);
-    updateDismissed = version;
-    var banner = document.getElementById('update-banner');
-    if (banner) {
-      banner.style.animation = 'slideUp 0.3s ease forwards';
-      setTimeout(function () {
-        banner.remove();
-        var mainEl = document.querySelector('.main');
-        if (mainEl) mainEl.style.paddingTop = '';
-        var sidebarEl = document.querySelector('.sidebar');
-        if (sidebarEl) sidebarEl.style.top = '';
-      }, 300);
-    }
+  window.dismissUpdate = function (v) {
+    sessionStorage.setItem('hc_update_dismissed', v);
+    updateDismissed = v;
+    var b = document.getElementById('update-banner');
+    if (b) { b.style.animation = 'slideUp 0.3s ease forwards'; setTimeout(function () { b.remove(); }, 300); }
   };
 
   window.showUpdateInstructions = function () {
@@ -1103,35 +1417,32 @@
     modal.className = 'update-modal-overlay';
     modal.onclick = function (e) { if (e.target === modal) modal.remove(); };
     modal.innerHTML =
-      '<div class="update-modal">' +
-        '<h3>Update HiveCode</h3>' +
-        '<p>Run these commands in your terminal:</p>' +
-        '<div class="code-block-wrapper"><div class="code-block"><pre>' +
-          '<span class="comment"># Navigate to HiveCode directory</span>\n' +
-          'cd hivecode\n\n' +
-          '<span class="comment"># Pull latest changes</span>\n' +
-          'git pull origin main\n\n' +
-          '<span class="comment"># Install any new dependencies</span>\n' +
-          'npm install\n\n' +
-          '<span class="comment"># Restart the server</span>\n' +
-          'pm2 restart hivecode' +
-        '</pre></div><button class="copy-btn" onclick="window.hcCopy(\'cd hivecode && git pull origin main && npm install && pm2 restart hivecode\')">Copy</button></div>' +
-        '<div style="margin-top:16px;text-align:right"><button class="btn" onclick="this.closest(\'.update-modal-overlay\').remove()">Got it</button></div>' +
-      '</div>';
+      '<div class="update-modal"><h3>Update HiveCode</h3><p>Run in your terminal:</p>' +
+      '<div class="code-block-wrapper"><div class="code-block"><pre>cd hivecode\ngit pull origin main\nnpm install\npm2 restart hivecode</pre></div><button class="copy-btn" onclick="window.hcCopy(\'cd hivecode && git pull origin main && npm install && pm2 restart hivecode\')">Copy</button></div>' +
+      '<div style="margin-top:16px;text-align:right"><button class="btn" onclick="this.closest(\'.update-modal-overlay\').remove()">Got it</button></div></div>';
     document.body.appendChild(modal);
   };
 
-  // Check on load and every hour
   checkForUpdates();
   setInterval(checkForUpdates, 3600000);
 
-  // ── Init ───────────────────────────────────────────────────────────────
+  // ── Load Projects + Init ──────────────────────────────────────────────
+
+  api('/api/projects').then(function (data) {
+    if (data && data.projects) projects = data.projects;
+  });
 
   renderOverview();
 
-  // Auto-refresh overview every 10s
   setInterval(function () {
     if (currentPage === 'overview') refreshStats();
   }, 10000);
+
+  // Refresh projects list periodically
+  setInterval(function () {
+    api('/api/projects').then(function (data) {
+      if (data && data.projects) projects = data.projects;
+    });
+  }, 60000);
 
 })();

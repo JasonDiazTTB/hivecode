@@ -1,5 +1,5 @@
 /**
- * HiveCode Dashboard Server v1.2
+ * HiveCode Dashboard Server v2.0
  * Local Express server + WebSocket for real-time dashboard updates
  * Runs on localhost only — no external access
  */
@@ -7,7 +7,7 @@ const express = require('express');
 const http = require('http');
 const WebSocket = require('ws');
 const path = require('path');
-const { db, stmts } = require('./db');
+const { db, stmts, getDbInfo, purgeOlderThan, vacuum, getInsights } = require('./db');
 const mcp = require('./mcp-server');
 
 const PORT = process.env.HIVECODE_PORT || 3800;
@@ -40,7 +40,6 @@ mcp.setWsBroadcast(broadcast);
 
 // ── Middleware ────────────────────────────────────────────────────────────────
 
-// Static files with caching
 app.use(express.static(path.join(__dirname, '..', 'public'), {
   maxAge: '1h',
   etag: true,
@@ -48,7 +47,7 @@ app.use(express.static(path.join(__dirname, '..', 'public'), {
 
 app.use(express.json({ limit: '1mb' }));
 
-// Simple rate limiter for POST endpoints
+// Simple rate limiter
 const rateLimits = new Map();
 function rateLimit(windowMs, max) {
   return (req, res, next) => {
@@ -67,7 +66,6 @@ function rateLimit(windowMs, max) {
   };
 }
 
-// Cleanup rate limit entries every 5 min
 setInterval(() => {
   const now = Date.now();
   for (const [key, entry] of rateLimits) {
@@ -94,18 +92,42 @@ function safeRoute(fn) {
   };
 }
 
+// Extract common filter params from query string
+function getFilters(query) {
+  return {
+    since: query.since || null,
+    until: query.until || null,
+    project: query.project || null,
+  };
+}
+
 // ── API Routes ───────────────────────────────────────────────────────────────
 
-// Dashboard overview
+// Dashboard overview (supports filters)
 app.get('/api/stats', safeRoute((req, res) => {
-  res.json(mcp.getStats());
+  const { since, until, project } = getFilters(req.query);
+  if (since || until || project) {
+    const totals = stmts.getTotalStatsFiltered.get(since, until, project);
+    const active = stmts.getActiveSessions.all();
+    const recent = stmts.getSessionsFiltered.all(since, until, project, 8);
+    const tools = stmts.getTopToolsFiltered.all(since, until, project, 8);
+    res.json({ totals, active_sessions: active, recent_sessions: recent, top_tools: tools });
+  } else {
+    res.json(mcp.getStats());
+  }
 }));
 
-// All sessions
+// All sessions (supports filters)
 app.get('/api/sessions', safeRoute((req, res) => {
   const limit = clampInt(req.query.limit, 1, 500, 50);
-  const sessions = stmts.getRecentSessions.all(limit);
-  res.json({ sessions });
+  const { since, until, project } = getFilters(req.query);
+  if (since || until || project) {
+    const sessions = stmts.getSessionsFiltered.all(since, until, project, limit);
+    res.json({ sessions });
+  } else {
+    const sessions = stmts.getRecentSessions.all(limit);
+    res.json({ sessions });
+  }
 }));
 
 // Single session detail
@@ -124,29 +146,121 @@ app.get('/api/sessions/:id', safeRoute((req, res) => {
   res.json({ session, events, files, tools });
 }));
 
-// Tool analytics with real success rates
+// Tool analytics (supports filters)
 app.get('/api/tools', safeRoute((req, res) => {
   const limit = clampInt(req.query.limit, 1, 50, 20);
-  const topTools = stmts.getToolStats.all(limit);
-  res.json({ tools: topTools });
+  const { since, until, project } = getFilters(req.query);
+  if (since || until || project) {
+    const tools = stmts.getToolStatsFiltered.all(since, until, project, limit);
+    res.json({ tools });
+  } else {
+    const tools = stmts.getToolStats.all(limit);
+    res.json({ tools });
+  }
 }));
 
-// Recent file changes
+// Recent file changes (supports filters)
 app.get('/api/files', safeRoute((req, res) => {
   const limit = clampInt(req.query.limit, 1, 500, 50);
-  const files = stmts.getRecentFileChanges.all(limit);
-  res.json({ files });
+  const { since, until, project } = getFilters(req.query);
+  if (since || until || project) {
+    const files = stmts.getFileChangesFiltered.all(since, until, project, limit);
+    res.json({ files });
+  } else {
+    const files = stmts.getRecentFileChanges.all(limit);
+    res.json({ files });
+  }
 }));
 
-// Daily stats for charts
+// Daily stats for charts (supports project filter)
 app.get('/api/daily', safeRoute((req, res) => {
   const days = clampInt(req.query.days, 1, 365, 30);
   const since = new Date(Date.now() - days * 86400000).toISOString().split('T')[0];
-  const stats = stmts.getDailyStats.all(since);
+  const { until } = getFilters(req.query);
+  const stats = stmts.getDailyStatsFiltered.all(since, until);
   res.json({ stats });
 }));
 
-// Manual event logging endpoint (for hooks integration)
+// Projects list
+app.get('/api/projects', safeRoute((req, res) => {
+  const projects = stmts.getDistinctProjects.all();
+  res.json({ projects });
+}));
+
+// Performance insights
+app.get('/api/insights', safeRoute((req, res) => {
+  const insights = getInsights();
+  res.json({ insights });
+}));
+
+// Global search
+app.get('/api/search', safeRoute((req, res) => {
+  const q = (req.query.q || '').trim();
+  if (!q || q.length < 2) return res.status(400).json({ error: 'Query must be at least 2 characters' });
+  const pattern = `%${q}%`;
+  const sessions = stmts.searchSessions.all({ q: pattern });
+  const files = stmts.searchFiles.all({ q: pattern });
+  const tools = stmts.searchTools.all({ q: pattern });
+  res.json({ sessions, files, tools });
+}));
+
+// Cost budget
+app.get('/api/budget', safeRoute((req, res) => {
+  const dailyBudget = parseFloat((stmts.getSetting.get('budget_daily') || {}).value) || 0;
+  const monthlyBudget = parseFloat((stmts.getSetting.get('budget_monthly') || {}).value) || 0;
+  const dailySpend = stmts.getDailyCostSum.get().total;
+  const monthlySpend = stmts.getMonthlyCostSum.get().total;
+  res.json({
+    daily: { budget: dailyBudget, spent: dailySpend, pct: dailyBudget > 0 ? Math.round(dailySpend / dailyBudget * 100) : 0 },
+    monthly: { budget: monthlyBudget, spent: monthlySpend, pct: monthlyBudget > 0 ? Math.round(monthlySpend / monthlyBudget * 100) : 0 },
+  });
+}));
+
+app.post('/api/budget', rateLimit(60000, 10), safeRoute((req, res) => {
+  const { daily, monthly } = req.body;
+  if (daily !== undefined) stmts.setSetting.run('budget_daily', String(daily));
+  if (monthly !== undefined) stmts.setSetting.run('budget_monthly', String(monthly));
+  res.json({ ok: true });
+}));
+
+// Settings CRUD
+app.get('/api/settings', safeRoute((req, res) => {
+  const rows = stmts.getAllSettings.all();
+  const settings = {};
+  for (const r of rows) settings[r.key] = r.value;
+  res.json(settings);
+}));
+
+app.post('/api/settings', rateLimit(60000, 20), safeRoute((req, res) => {
+  const entries = req.body;
+  if (typeof entries !== 'object') return res.status(400).json({ error: 'Expected object' });
+  for (const [key, value] of Object.entries(entries)) {
+    if (value === null) {
+      stmts.deleteSetting.run(key);
+    } else {
+      stmts.setSetting.run(key, String(value));
+    }
+  }
+  res.json({ ok: true });
+}));
+
+// Database info and maintenance
+app.get('/api/db/info', safeRoute((req, res) => {
+  res.json(getDbInfo());
+}));
+
+app.post('/api/db/vacuum', rateLimit(60000, 2), safeRoute((req, res) => {
+  vacuum();
+  res.json({ ok: true, ...getDbInfo() });
+}));
+
+app.post('/api/db/purge', rateLimit(60000, 2), safeRoute((req, res) => {
+  const days = clampInt(req.body.days, 1, 3650, 90);
+  const result = purgeOlderThan(days);
+  res.json({ ok: true, ...result, ...getDbInfo() });
+}));
+
+// Manual event logging (for hooks integration)
 app.post('/api/event', rateLimit(60000, 120), safeRoute((req, res) => {
   const { type } = req.body;
   if (!type) return res.status(400).json({ error: 'Missing event type' });
@@ -241,7 +355,7 @@ app.get('/api/version/check', async (req, res) => {
   }
 });
 
-// Health check — pings DB to verify it's working
+// Health check
 app.get('/api/health', (req, res) => {
   try {
     stmts.getTotalStats.get();
@@ -250,6 +364,26 @@ app.get('/api/health', (req, res) => {
     res.status(503).json({ status: 'error', version: localVersion.version, reason: 'Database unavailable' });
   }
 });
+
+// ── Auto-Retention ───────────────────────────────────────────────────────────
+
+function checkRetention() {
+  try {
+    const row = stmts.getSetting.get('retention_days');
+    if (row && parseInt(row.value) > 0) {
+      const days = parseInt(row.value);
+      const result = purgeOlderThan(days);
+      const total = Object.values(result.deleted).reduce((a, b) => a + b, 0);
+      if (total > 0) console.log(`[retention] Purged ${total} records older than ${days} days`);
+    }
+  } catch (e) {
+    console.error('[retention]', e.message);
+  }
+}
+
+// Run retention check on startup and every 6 hours
+checkRetention();
+setInterval(checkRetention, 21600000);
 
 // ── Graceful Shutdown ────────────────────────────────────────────────────────
 

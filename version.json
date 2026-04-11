@@ -1,19 +1,22 @@
 {
-  "version": "1.2.0",
+  "version": "2.0.0",
   "channel": "stable",
   "released": "2026-04-11",
   "changelog": [
-    "Error boundaries and notification toasts on all API calls",
-    "Loading skeletons with shimmer animations",
-    "Session pagination and persistent search",
-    "Keyboard navigation (j/k, arrow keys)",
-    "Copy-to-clipboard on session IDs and config",
-    "Real tool success/fail rates from database",
-    "Server-side input validation and rate limiting",
-    "Additional database indexes for performance",
-    "Accessibility: focus-visible, reduced-motion, skip nav",
-    "WebSocket reconnect with exponential backoff",
-    "Graceful server shutdown on SIGTERM/SIGINT",
-    "Update notification system with version check"
+    "Dark/light theme toggle with full CSS custom properties",
+    "Global time range filter (24h, 7d, 30d, 90d, all)",
+    "Project filter across all pages",
+    "CSV export on Sessions, Tools, Files, and Costs pages",
+    "Database maintenance — vacuum, retention settings, DB info",
+    "Donut charts for tool and file distribution",
+    "Sparkline charts for daily trends",
+    "AI-powered performance insights from session data",
+    "Side-by-side session comparison with tool overlap",
+    "Monthly cost budgets with visual progress meters",
+    "Global search (press /) across sessions, files, and tools",
+    "Configurable notification preferences with browser notifications",
+    "Print/report mode for exporting dashboard views",
+    "New API endpoints: projects, insights, search, budget, settings, db info/vacuum/purge",
+    "Server-side auto-retention purge (configurable, runs every 6 hours)"
   ]
 }
