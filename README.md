@@ -76,7 +76,6 @@ npm run mcp
 | `hivecode_log_tokens` | Log token usage for cost tracking |
 | `hivecode_end_session` | End the current session with a summary |
 | `hivecode_stats` | Get dashboard statistics |
-| `hivecode_orchestrate` | Split complex tasks into parallel multi-agent workflows |
 
 ## API Endpoints
 
