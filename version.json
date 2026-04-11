@@ -1,13 +1,19 @@
 {
-  "version": "1.1.0",
+  "version": "1.2.0",
   "channel": "stable",
-  "released": "2026-04-10",
+  "released": "2026-04-11",
   "changelog": [
-    "Canvas charts on Overview and Costs pages",
-    "Session search and filtering",
-    "Settings page with MCP config",
-    "Mobile responsive hamburger menu",
-    "Live activity feed with animations",
-    "Data export, seed, and clear tools"
+    "Error boundaries and notification toasts on all API calls",
+    "Loading skeletons with shimmer animations",
+    "Session pagination and persistent search",
+    "Keyboard navigation (j/k, arrow keys)",
+    "Copy-to-clipboard on session IDs and config",
+    "Real tool success/fail rates from database",
+    "Server-side input validation and rate limiting",
+    "Additional database indexes for performance",
+    "Accessibility: focus-visible, reduced-motion, skip nav",
+    "WebSocket reconnect with exponential backoff",
+    "Graceful server shutdown on SIGTERM/SIGINT",
+    "Update notification system with version check"
   ]
 }

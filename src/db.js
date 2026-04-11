@@ -71,8 +71,13 @@ db.exec(`
 
   CREATE INDEX IF NOT EXISTS idx_events_session ON events(session_id);
   CREATE INDEX IF NOT EXISTS idx_events_type ON events(type);
+  CREATE INDEX IF NOT EXISTS idx_events_timestamp ON events(timestamp);
+  CREATE INDEX IF NOT EXISTS idx_events_session_time ON events(session_id, timestamp);
   CREATE INDEX IF NOT EXISTS idx_file_changes_session ON file_changes(session_id);
   CREATE INDEX IF NOT EXISTS idx_tool_calls_session ON tool_calls(session_id);
+  CREATE INDEX IF NOT EXISTS idx_tool_calls_session_time ON tool_calls(session_id, timestamp);
+  CREATE INDEX IF NOT EXISTS idx_sessions_status ON sessions(status);
+  CREATE INDEX IF NOT EXISTS idx_sessions_started ON sessions(started_at);
 `);
 
 // Prepared statements
@@ -112,6 +117,13 @@ const stmts = {
     FROM sessions`),
 
   getTopTools: db.prepare(`SELECT tool_name, COUNT(*) as count, AVG(duration_ms) as avg_duration
+    FROM tool_calls GROUP BY tool_name ORDER BY count DESC LIMIT ?`),
+
+  getToolStats: db.prepare(`SELECT tool_name, COUNT(*) as count,
+    SUM(CASE WHEN success = 1 THEN 1 ELSE 0 END) as success_count,
+    SUM(CASE WHEN success = 0 THEN 1 ELSE 0 END) as fail_count,
+    ROUND(AVG(duration_ms)) as avg_duration,
+    ROUND(100.0 * SUM(CASE WHEN success = 1 THEN 1 ELSE 0 END) / COUNT(*), 1) as success_rate
     FROM tool_calls GROUP BY tool_name ORDER BY count DESC LIMIT ?`),
 
   getRecentFileChanges: db.prepare(`SELECT fc.*, s.id as session_id
