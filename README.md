@@ -4,7 +4,7 @@
 
 Track sessions, tool usage, file changes, token costs, and more — all from a real-time local dashboard. Built as an MCP server that plugs directly into Claude Code.
 
-![HiveCode Dashboard](https://img.shields.io/badge/version-1.1.0-f59e0b?style=flat-square) ![License](https://img.shields.io/badge/license-MIT-green?style=flat-square) ![Node](https://img.shields.io/badge/node-%3E%3D18-blue?style=flat-square)
+![HiveCode Dashboard](https://img.shields.io/badge/version-2.0.0-f59e0b?style=flat-square) ![License](https://img.shields.io/badge/license-MIT-green?style=flat-square) ![Node](https://img.shields.io/badge/node-%3E%3D18-blue?style=flat-square)
 
 ## Features
 
@@ -76,6 +76,7 @@ npm run mcp
 | `hivecode_log_tokens` | Log token usage for cost tracking |
 | `hivecode_end_session` | End the current session with a summary |
 | `hivecode_stats` | Get dashboard statistics |
+| `hivecode_orchestrate` | Split complex tasks into parallel multi-agent workflows |
 
 ## API Endpoints
 

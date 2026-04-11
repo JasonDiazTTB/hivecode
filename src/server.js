@@ -218,8 +218,16 @@ app.get('/api/budget', safeRoute((req, res) => {
 
 app.post('/api/budget', rateLimit(60000, 10), safeRoute((req, res) => {
   const { daily, monthly } = req.body;
-  if (daily !== undefined) stmts.setSetting.run('budget_daily', String(daily));
-  if (monthly !== undefined) stmts.setSetting.run('budget_monthly', String(monthly));
+  if (daily !== undefined) {
+    const d = parseFloat(daily);
+    if (isNaN(d) || d < 0) return res.status(400).json({ error: 'daily must be a non-negative number' });
+    stmts.setSetting.run('budget_daily', String(d));
+  }
+  if (monthly !== undefined) {
+    const m = parseFloat(monthly);
+    if (isNaN(m) || m < 0) return res.status(400).json({ error: 'monthly must be a non-negative number' });
+    stmts.setSetting.run('budget_monthly', String(m));
+  }
   res.json({ ok: true });
 }));
 
@@ -275,7 +283,8 @@ app.post('/api/event', rateLimit(60000, 120), safeRoute((req, res) => {
     case 'tool_call': {
       const { tool_name, duration_ms, success, input_summary, output_summary } = req.body;
       if (!tool_name) return res.status(400).json({ error: 'Missing tool_name' });
-      res.json(mcp.logToolCall(tool_name, duration_ms, success !== false, input_summary, output_summary));
+      const dur = Math.max(0, Math.min(Number(duration_ms) || 0, 3600000));
+      res.json(mcp.logToolCall(tool_name, dur, success !== false, input_summary, output_summary));
       break;
     }
     case 'file_change': {
@@ -288,8 +297,8 @@ app.post('/api/event', rateLimit(60000, 120), safeRoute((req, res) => {
     }
     case 'token_usage': {
       const { input_tokens, output_tokens, model } = req.body;
-      if (typeof input_tokens !== 'number' || typeof output_tokens !== 'number') {
-        return res.status(400).json({ error: 'input_tokens and output_tokens must be numbers' });
+      if (typeof input_tokens !== 'number' || typeof output_tokens !== 'number' || !isFinite(input_tokens) || !isFinite(output_tokens) || input_tokens < 0 || output_tokens < 0) {
+        return res.status(400).json({ error: 'input_tokens and output_tokens must be non-negative numbers' });
       }
       res.json(mcp.logTokenUsage(input_tokens, output_tokens, model));
       break;
@@ -390,7 +399,7 @@ setInterval(checkRetention, 21600000);
 function shutdown() {
   console.log('\nShutting down HiveCode...');
   for (const ws of clients) {
-    try { ws.close(1001, 'Server shutting down'); } catch (e) {}
+    try { ws.close(1001, 'Server shutting down'); } catch (e) { /* client already gone */ }
   }
   server.close(() => {
     console.log('HiveCode stopped.');

@@ -259,7 +259,7 @@ AGENT PROMPTS BY ROLE: architect="Plan the implementation: file structure, data 
 };
 
 // Handle MCP JSON-RPC messages over stdio
-function handleMcpMessage(msg) {
+async function handleMcpMessage(msg) {
   const { method, params, id } = msg;
 
   if (method === 'initialize') {
@@ -290,7 +290,7 @@ function handleMcpMessage(msg) {
     if (!tool) {
       return { jsonrpc: '2.0', id, error: { code: -32601, message: `Unknown tool: ${toolName}` } };
     }
-    const result = tool.handler(params?.arguments || {});
+    const result = await tool.handler(params?.arguments || {});
     return {
       jsonrpc: '2.0', id,
       result: { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] }
@@ -305,12 +305,12 @@ function runMcpStdio() {
   const rl = readline.createInterface({ input: process.stdin, terminal: false });
   let buffer = '';
 
-  rl.on('line', (line) => {
+  rl.on('line', async (line) => {
     buffer += line;
     try {
       const msg = JSON.parse(buffer);
       buffer = '';
-      const response = handleMcpMessage(msg);
+      const response = await handleMcpMessage(msg);
       if (response) {
         process.stdout.write(JSON.stringify(response) + '\n');
       }

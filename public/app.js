@@ -104,7 +104,11 @@
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
-    }).then(function (r) { return r.json(); });
+    }).then(function (r) { return r.json(); }).catch(function (err) {
+      console.error('API POST error:', url, err);
+      showNotification('Request failed — check connection', 'error');
+      return null;
+    });
   }
 
   // ── Loading Skeleton ──────────────────────────────────────────────────
@@ -1344,14 +1348,14 @@
   };
 
   window.setOrchKey = function (val) {
-    apiPost('/api/settings', { orchestrate_api_key: val }).then(function () {
-      showNotification('Orchestration API key saved', 'success');
+    apiPost('/api/settings', { orchestrate_api_key: val }).then(function (r) {
+      if (r) showNotification('Orchestration API key saved', 'success');
     });
   };
 
   window.setRetention = function (days) {
-    apiPost('/api/settings', { retention_days: days }).then(function () {
-      showNotification('Retention set to ' + (days === '0' ? 'never' : days + ' days'), 'success');
+    apiPost('/api/settings', { retention_days: days }).then(function (r) {
+      if (r) showNotification('Retention set to ' + (days === '0' ? 'never' : days + ' days'), 'success');
     });
   };
 
@@ -1360,7 +1364,7 @@
     fetch('/api/db/vacuum', { method: 'POST' }).then(function (r) { return r.json(); }).then(function (data) {
       showNotification('Database optimized' + (data.file_size ? ' — ' + formatBytes(data.file_size) : ''), 'success');
       btn.disabled = false; btn.textContent = 'Vacuum';
-    });
+    }).catch(function () { showNotification('Vacuum failed', 'error'); btn.disabled = false; btn.textContent = 'Vacuum'; });
   };
 
   window.exportData = function () {
@@ -1377,7 +1381,7 @@
     fetch('/api/seed-demo', { method: 'POST' }).then(function () {
       showNotification('Demo data seeded', 'success');
       setTimeout(function () { location.reload(); }, 500);
-    });
+    }).catch(function () { showNotification('Seed failed', 'error'); btn.disabled = false; btn.textContent = 'Seed Demo Data'; });
   };
 
   window.clearData = function (btn) {
@@ -1386,7 +1390,7 @@
     fetch('/api/clear-data', { method: 'POST' }).then(function () {
       showNotification('All data cleared', 'success');
       setTimeout(function () { location.reload(); }, 500);
-    });
+    }).catch(function () { showNotification('Clear failed', 'error'); btn.disabled = false; btn.textContent = 'Clear All Data'; });
   };
 
   window.printReport = function () {
