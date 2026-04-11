@@ -1245,6 +1245,12 @@
     html += settingsRow('Theme', '<button class="btn btn-small btn-outline" onclick="window.hcToggleTheme()">' + (theme === 'dark' ? 'Switch to Light' : 'Switch to Dark') + '</button>');
     html += '</div></div>';
 
+    // Orchestration API Key
+    html += '<div class="card"><div class="card-header"><h3>Orchestration</h3></div><div class="settings-group">';
+    html += '<div class="settings-row"><div class="settings-label">API Key<div class="desc">Your hivecode.dev orchestration API key</div></div>';
+    html += '<input type="password" class="search-input" id="orch-key-input" placeholder="hcdev_..." style="min-width:280px;font-family:var(--mono);font-size:12px" onchange="window.setOrchKey(this.value)"></div>';
+    html += '</div></div>';
+
     // Notification Preferences
     html += '<div class="card"><div class="card-header"><h3>Notifications</h3></div><div class="settings-group">';
     html += notifToggle('session', 'Session start/end');
@@ -1261,7 +1267,8 @@
     html += '<div class="card"><div class="card-header"><h3>MCP Tools</h3></div><div class="table-wrap"><table><tr><th>Tool</th><th>Description</th></tr>';
     [['hivecode_start_session', 'Start tracking a session'], ['hivecode_log_tool', 'Log a tool call'],
      ['hivecode_log_file', 'Log a file change'], ['hivecode_log_tokens', 'Log token usage'],
-     ['hivecode_end_session', 'End current session'], ['hivecode_stats', 'Get dashboard stats']
+     ['hivecode_end_session', 'End current session'], ['hivecode_stats', 'Get dashboard stats'],
+     ['hivecode_orchestrate', 'Multi-agent orchestration (requires API key)']
     ].forEach(function (t) {
       html += '<tr><td class="mono" style="color:var(--accent)">' + t[0] + '</td><td class="muted">' + t[1] + '</td></tr>';
     });
@@ -1305,11 +1312,13 @@
         '</div>';
     });
 
-    // Load retention setting
+    // Load settings (retention + orchestration key)
     api('/api/settings').then(function (s) {
       if (!s) return;
       var sel = document.getElementById('retention-select');
       if (sel && s.retention_days) sel.value = s.retention_days;
+      var orchInput = document.getElementById('orch-key-input');
+      if (orchInput && s.orchestrate_api_key) orchInput.value = s.orchestrate_api_key;
     });
   }
 
@@ -1332,6 +1341,12 @@
     if (key === 'browser' && val && typeof Notification !== 'undefined' && Notification.permission === 'default') {
       Notification.requestPermission();
     }
+  };
+
+  window.setOrchKey = function (val) {
+    apiPost('/api/settings', { orchestrate_api_key: val }).then(function () {
+      showNotification('Orchestration API key saved', 'success');
+    });
   };
 
   window.setRetention = function (days) {

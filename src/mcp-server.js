@@ -208,6 +208,54 @@ const MCP_TOOLS = {
     inputSchema: { type: 'object', properties: {} },
     handler: () => getStats(),
   },
+
+  hivecode_orchestrate: {
+    description: `Split complex tasks into parallel multi-agent workflows. Returns a plan with specialized agents (architect, executor, tester, reviewer, researcher, documenter) organized into parallel execution rounds.
+
+AUTO-USE RULES: Call this tool AUTOMATICALLY when a task touches 3+ files across different domains, requires building a complete feature end-to-end, or involves multiple phases (design, implement, test, review). Also call when the user says "orchestrate", "use hivecode", "use multi-agent", or "split this up". Do NOT call for simple bug fixes, single-file edits, questions, or research.
+
+HOW TO EXECUTE THE RETURNED PLAN: The response contains agents[] with roles/objectives/dependencies and execution_order[] grouping agents into parallel rounds. For each round: spawn all agents in that round using the Agent tool IN PARALLEL (single message, multiple Agent calls). Wait for the round to complete before starting the next. Pass output from completed agents as context to dependent agents. Use isolation:"worktree" when multiple executors run in the same round. After all rounds, review the combined output for conflicts.
+
+AGENT PROMPTS BY ROLE: architect="Plan the implementation: file structure, data models, API contracts, step-by-step order." executor="Implement the code. Create/edit files. Follow the architect plan." researcher="Explore the codebase and gather context. Do NOT make changes." tester="Write and run tests for the implemented changes." reviewer="Review all changes for bugs, security issues, and code quality." documenter="Update documentation and comments."`,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        task: { type: 'string', description: 'Full task description. Be specific about what needs to be built.' },
+        context: { type: 'string', description: 'Project context: framework, language, directory path, constraints. Better context = better plans.' },
+      },
+      required: ['task'],
+    },
+    handler: async (args) => {
+      const apiKey = stmts.getSetting ? (stmts.getSetting.get('orchestrate_api_key') || {}).value : null;
+      if (!apiKey) return { error: 'No orchestration API key configured. Go to HiveCode Dashboard > Settings and paste your API key in the Orchestration field. Get a key at https://hivecode.dev' };
+      try {
+        // Determine API endpoint — default to hivecode.dev, allow local override
+        const apiUrl = stmts.getSetting ? (stmts.getSetting.get('orchestrate_api_url') || {}).value : null;
+        const useLocal = apiUrl && apiUrl.includes('127.0.0.1');
+        const hostname = useLocal ? '127.0.0.1' : 'hivecode.dev';
+        const port = useLocal ? parseInt(apiUrl.split(':').pop()) || 3801 : 443;
+        const proto = useLocal ? require('http') : require('https');
+
+        return await new Promise((resolve, reject) => {
+          const body = JSON.stringify({ task: args.task, context: args.context || '' });
+          const req = proto.request({
+            hostname, port, path: '/api/orchestrate', method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'X-API-Key': apiKey, 'Content-Length': Buffer.byteLength(body) },
+          }, (res) => {
+            let data = '';
+            res.on('data', c => data += c);
+            res.on('end', () => { try { resolve(JSON.parse(data)); } catch { resolve({ error: 'Invalid response from orchestration API' }); } });
+          });
+          req.on('error', (err) => resolve({ error: 'Orchestration API unreachable: ' + err.message + '. Check your internet connection.' }));
+          req.setTimeout(30000, () => { req.destroy(); resolve({ error: 'Orchestration API timeout' }); });
+          req.write(body);
+          req.end();
+        });
+      } catch (err) {
+        return { error: 'Orchestration failed: ' + err.message };
+      }
+    },
+  },
 };
 
 // Handle MCP JSON-RPC messages over stdio
