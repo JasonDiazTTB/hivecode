@@ -1249,48 +1249,6 @@
     html += settingsRow('Theme', '<button class="btn btn-small btn-outline" onclick="window.hcToggleTheme()">' + (theme === 'dark' ? 'Switch to Light' : 'Switch to Dark') + '</button>');
     html += '</div></div>';
 
-    // Orchestration
-    html += '<div class="card"><div class="card-header"><h3>Orchestration</h3><span class="badge" id="orch-status-badge" style="display:none"></span></div>';
-
-    // Connection Setup
-    html += '<div class="settings-group">';
-    html += '<h4 style="margin-bottom:12px;color:var(--text)">Connection</h4>';
-    html += '<div class="settings-row"><div class="settings-label">API Key<div class="desc">Your hive-code.dev orchestration API key</div></div>';
-    html += '<div style="display:flex;gap:8px;align-items:center">';
-    html += '<div style="position:relative"><input type="password" class="search-input" id="orch-key-input" placeholder="hcdev_..." style="min-width:260px;font-family:var(--mono);font-size:12px;padding-right:36px">';
-    html += '<button class="btn-icon" onclick="window.orchToggleKey()" id="orch-key-toggle" title="Show/hide key" style="position:absolute;right:6px;top:50%;transform:translateY(-50%);background:none;border:none;color:var(--text-muted);cursor:pointer;font-size:14px;padding:4px">&#128065;</button></div>';
-    html += '<button class="btn btn-small btn-outline" onclick="window.orchTestConnection()">Test Connection</button>';
-    html += '<button class="btn btn-small" onclick="window.orchSaveKey()">Save</button>';
-    html += '</div></div>';
-    html += '<div id="orch-connection-status" style="padding:8px 0;font-size:12px;color:var(--text-muted)"></div>';
-    html += '</div>';
-
-    // Usage Stats
-    html += '<div class="settings-group" id="orch-stats-section" style="display:none">';
-    html += '<h4 style="margin-bottom:12px;color:var(--text)">Usage</h4>';
-    html += '<div style="display:flex;gap:16px;flex-wrap:wrap" id="orch-stats-grid"></div>';
-    html += '</div>';
-
-    // Quick Setup Guide
-    html += '<div class="settings-group">';
-    html += '<h4 style="margin-bottom:12px;color:var(--text)">Quick Setup Guide</h4>';
-    html += '<div style="font-size:13px;line-height:1.8;color:var(--text-muted)">';
-    html += '<div style="display:flex;gap:8px;align-items:baseline;margin-bottom:6px"><span class="badge badge-amber" style="min-width:20px;text-align:center">1</span> Sign up at <a href="https://hive-code.dev" target="_blank" rel="noopener" style="color:var(--accent)">hive-code.dev</a> and create an API key</div>';
-    html += '<div style="display:flex;gap:8px;align-items:baseline;margin-bottom:6px"><span class="badge badge-amber" style="min-width:20px;text-align:center">2</span> Paste your API key above and click <strong style="color:var(--text)">Test Connection</strong></div>';
-    html += '<div style="display:flex;gap:8px;align-items:baseline;margin-bottom:6px"><span class="badge badge-amber" style="min-width:20px;text-align:center">3</span> Click <strong style="color:var(--text)">Copy CLAUDE.md Setup</strong> below to get your orchestration config</div>';
-    html += '<div style="display:flex;gap:8px;align-items:baseline;margin-bottom:6px"><span class="badge badge-amber" style="min-width:20px;text-align:center">4</span> Paste it into your project\'s <code style="font-family:var(--mono);font-size:12px;color:var(--accent);background:var(--accent-dim);padding:2px 6px;border-radius:4px">CLAUDE.md</code> file</div>';
-    html += '<div style="display:flex;gap:8px;align-items:baseline;margin-bottom:6px"><span class="badge badge-amber" style="min-width:20px;text-align:center">5</span> Claude Code will now automatically use HiveCode for complex tasks</div>';
-    html += '</div>';
-    html += '</div>';
-
-    // Copy CLAUDE.md Setup button
-    html += '<div class="settings-group">';
-    html += '<div class="settings-row"><div class="settings-label">Copy CLAUDE.md Setup<div class="desc">Get the orchestration config for your project</div></div>';
-    html += '<button class="btn btn-outline" onclick="window.orchCopySetup()" id="orch-copy-btn">Copy CLAUDE.md Setup</button>';
-    html += '</div>';
-    html += '</div>';
-
-    html += '</div>';
 
     // Notification Preferences
     html += '<div class="card"><div class="card-header"><h3>Notifications</h3></div><div class="settings-group">';
@@ -1309,7 +1267,6 @@
     [['hivecode_start_session', 'Start tracking a session'], ['hivecode_log_tool', 'Log a tool call'],
      ['hivecode_log_file', 'Log a file change'], ['hivecode_log_tokens', 'Log token usage'],
      ['hivecode_end_session', 'End current session'], ['hivecode_stats', 'Get dashboard stats'],
-     ['hivecode_orchestrate', 'Multi-agent orchestration (requires API key)']
     ].forEach(function (t) {
       html += '<tr><td class="mono" style="color:var(--accent)">' + t[0] + '</td><td class="muted">' + t[1] + '</td></tr>';
     });
@@ -1358,11 +1315,6 @@
       if (!s) return;
       var sel = document.getElementById('retention-select');
       if (sel && s.retention_days) sel.value = s.retention_days;
-      var orchInput = document.getElementById('orch-key-input');
-      if (orchInput && s.orchestrate_api_key) {
-        orchInput.value = s.orchestrate_api_key;
-        window._orchLoadStats(s.orchestrate_api_key);
-      }
     });
   }
 
@@ -1385,106 +1337,6 @@
     if (key === 'browser' && val && typeof Notification !== 'undefined' && Notification.permission === 'default') {
       Notification.requestPermission();
     }
-  };
-
-  window.orchToggleKey = function () {
-    var inp = document.getElementById('orch-key-input');
-    if (!inp) return;
-    if (inp.type === 'password') {
-      inp.type = 'text';
-      var toggle = document.getElementById('orch-key-toggle');
-      if (toggle) toggle.innerHTML = '&#128064;';
-    } else {
-      inp.type = 'password';
-      var toggle2 = document.getElementById('orch-key-toggle');
-      if (toggle2) toggle2.innerHTML = '&#128065;';
-    }
-  };
-
-  window.orchSaveKey = function () {
-    var inp = document.getElementById('orch-key-input');
-    if (!inp) return;
-    var val = inp.value.trim();
-    apiPost('/api/settings', { orchestrate_api_key: val }).then(function (r) {
-      if (r) showNotification('Orchestration API key saved', 'success');
-    });
-  };
-
-  window.orchTestConnection = function () {
-    var inp = document.getElementById('orch-key-input');
-    var statusEl = document.getElementById('orch-connection-status');
-    var badge = document.getElementById('orch-status-badge');
-    if (!inp || !statusEl) return;
-    var key = inp.value.trim();
-    if (!key) {
-      statusEl.innerHTML = '<span style="color:var(--red)">Enter your API key first</span>';
-      return;
-    }
-    statusEl.innerHTML = '<span style="color:var(--accent)">Testing connection...</span>';
-    if (badge) { badge.style.display = 'inline-block'; badge.className = 'badge badge-amber'; badge.textContent = 'Testing...'; }
-    fetch('https://hive-code.dev/api/orchestrate/health', {
-      headers: { 'X-API-Key': key }
-    }).then(function (r) {
-      if (!r.ok) throw new Error('HTTP ' + r.status);
-      return r.json();
-    }).then(function () {
-      statusEl.innerHTML = '<span style="color:var(--green)">&#10003; Connected to hive-code.dev</span>';
-      if (badge) { badge.className = 'badge badge-green'; badge.textContent = 'Connected'; }
-      window._orchLoadStats(key);
-    }).catch(function (err) {
-      statusEl.innerHTML = '<span style="color:var(--red)">&#10007; Connection failed — ' + esc(err.message) + '</span>';
-      if (badge) { badge.className = 'badge badge-red'; badge.textContent = 'Not Connected'; }
-    });
-  };
-
-  window._orchLoadStats = function (key) {
-    if (!key) return;
-    var section = document.getElementById('orch-stats-section');
-    var grid = document.getElementById('orch-stats-grid');
-    if (!section || !grid) return;
-    fetch('https://hive-code.dev/api/analytics/summary', {
-      headers: { 'X-API-Key': key }
-    }).then(function (r) {
-      if (!r.ok) throw new Error('HTTP ' + r.status);
-      return r.json();
-    }).then(function (data) {
-      section.style.display = 'block';
-      var totalRuns = data.total_runs != null ? data.total_runs : (data.totalRuns != null ? data.totalRuns : '—');
-      var successRate = data.success_rate != null ? data.success_rate : (data.successRate != null ? data.successRate : '—');
-      var totalCost = data.total_cost != null ? data.total_cost : (data.totalCost != null ? data.totalCost : '—');
-      if (typeof successRate === 'number') successRate = successRate + '%';
-      if (typeof totalCost === 'number') totalCost = '$' + totalCost.toFixed(2);
-      grid.innerHTML =
-        '<div style="background:var(--bg);border:1px solid var(--border);border-radius:var(--radius-sm);padding:12px 16px;min-width:120px"><div style="font-size:11px;color:var(--text-muted);text-transform:uppercase;letter-spacing:0.5px;margin-bottom:4px">Total Runs</div><div style="font-size:20px;font-weight:700;font-family:var(--mono);color:var(--accent)">' + esc(String(totalRuns)) + '</div></div>' +
-        '<div style="background:var(--bg);border:1px solid var(--border);border-radius:var(--radius-sm);padding:12px 16px;min-width:120px"><div style="font-size:11px;color:var(--text-muted);text-transform:uppercase;letter-spacing:0.5px;margin-bottom:4px">Success Rate</div><div style="font-size:20px;font-weight:700;font-family:var(--mono);color:var(--green)">' + esc(String(successRate)) + '</div></div>' +
-        '<div style="background:var(--bg);border:1px solid var(--border);border-radius:var(--radius-sm);padding:12px 16px;min-width:120px"><div style="font-size:11px;color:var(--text-muted);text-transform:uppercase;letter-spacing:0.5px;margin-bottom:4px">Total Cost</div><div style="font-size:20px;font-weight:700;font-family:var(--mono);color:var(--text)">' + esc(String(totalCost)) + '</div></div>';
-    }).catch(function () {
-      section.style.display = 'block';
-      grid.innerHTML = '<div style="font-size:12px;color:var(--text-muted)">Stats unavailable</div>';
-    });
-  };
-
-  window.orchCopySetup = function () {
-    var inp = document.getElementById('orch-key-input');
-    var key = inp ? inp.value.trim() : '';
-    if (!key) {
-      showNotification('Enter your API key first', 'error');
-      return;
-    }
-    var btn = document.getElementById('orch-copy-btn');
-    if (btn) { btn.disabled = true; btn.textContent = 'Fetching...'; }
-    fetch('https://hive-code.dev/api/setup', {
-      headers: { 'X-API-Key': key }
-    }).then(function (r) {
-      if (!r.ok) throw new Error('HTTP ' + r.status);
-      return r.text();
-    }).then(function (text) {
-      copyToClipboard(text);
-      if (btn) { btn.disabled = false; btn.textContent = 'Copy CLAUDE.md Setup'; }
-    }).catch(function (err) {
-      showNotification('Failed to fetch setup config — ' + err.message, 'error');
-      if (btn) { btn.disabled = false; btn.textContent = 'Copy CLAUDE.md Setup'; }
-    });
   };
 
   window.setRetention = function (days) {

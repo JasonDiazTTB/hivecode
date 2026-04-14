@@ -1,11 +1,11 @@
 {
-  "version": "2.1.0",
+  "version": "3.0.0",
   "channel": "stable",
-  "released": "2026-04-11",
+  "released": "2026-04-14",
   "changelog": [
-    "Cloud orchestration via hive-code.dev — multi-agent task execution from the dashboard",
-    "Security hardening — localhost-only binding, named SQL parameters, input validation",
-    "Fixed domain references (hivecode.dev → hive-code.dev)",
+    "Standalone dashboard — removed cloud orchestration dependency",
+    "Removed hive-code.dev API integration and orchestration MCP tool",
+    "Pure analytics dashboard: sessions, tools, files, costs, activity",
     "Dark/light theme toggle with full CSS custom properties",
     "Global time range filter (24h, 7d, 30d, 90d, all)",
     "Project filter across all pages",
@@ -19,7 +19,6 @@
     "Global search (press /) across sessions, files, and tools",
     "Configurable notification preferences with browser notifications",
     "Print/report mode for exporting dashboard views",
-    "New API endpoints: projects, insights, search, budget, settings, db info/vacuum/purge",
-    "Server-side auto-retention purge (configurable, runs every 6 hours)"
+    "Security hardening — localhost-only binding, named SQL parameters, input validation"
   ]
 }

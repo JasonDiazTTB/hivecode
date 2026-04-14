@@ -3,6 +3,15 @@
  * Local Express server + WebSocket for real-time dashboard updates
  * Runs on localhost only — no external access
  */
+
+// Crash guards
+process.on('uncaughtException', (err) => {
+  console.error('[hivecode] Uncaught exception (recovered):', err.message);
+});
+process.on('unhandledRejection', (err) => {
+  console.error('[hivecode] Unhandled rejection (recovered):', err?.message || err);
+});
+
 const express = require('express');
 const http = require('http');
 const WebSocket = require('ws');
@@ -413,6 +422,16 @@ process.on('SIGTERM', shutdown);
 process.on('SIGINT', shutdown);
 
 // ── Start ────────────────────────────────────────────────────────────────────
+
+server.on('error', (err) => {
+  if (err.code === 'EADDRINUSE') {
+    console.error(`Port ${PORT} is already in use. Waiting 3s for previous process to release...`);
+    setTimeout(() => server.listen(PORT, '127.0.0.1'), 3000);
+  } else {
+    console.error('Server error:', err);
+    process.exit(1);
+  }
+});
 
 server.listen(PORT, '127.0.0.1', () => {
   console.log(`\n  ╔══════════════════════════════════════════╗`);

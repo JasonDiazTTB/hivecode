@@ -4,7 +4,7 @@
 
 Track sessions, tool usage, file changes, token costs, and more — all from a real-time local dashboard. Built as an MCP server that plugs directly into Claude Code.
 
-![HiveCode Dashboard](https://img.shields.io/badge/version-2.1.0-f59e0b?style=flat-square) ![License](https://img.shields.io/badge/license-MIT-green?style=flat-square) ![Node](https://img.shields.io/badge/node-%3E%3D18-blue?style=flat-square)
+![HiveCode Dashboard](https://img.shields.io/badge/version-3.0.0-f59e0b?style=flat-square) ![License](https://img.shields.io/badge/license-MIT-green?style=flat-square) ![Node](https://img.shields.io/badge/node-%3E%3D18-blue?style=flat-square)
 
 ## Features
 
@@ -19,11 +19,6 @@ Track sessions, tool usage, file changes, token costs, and more — all from a r
 - **Update Notifications** — Get notified when a new version is available
 - **Mobile Responsive** — Works on phone and tablet
 - **100% Local** — All data stored in SQLite on your machine
-- **Cloud Orchestration** — Connect to [hive-code.dev](https://hive-code.dev) for multi-agent task execution
-
-## Cloud Orchestration
-
-HiveCode integrates with [hive-code.dev](https://hive-code.dev) — a cloud orchestration platform that analyzes complex tasks and splits them into parallel agent workflows. Sign up, grab an API key, and paste it in **Settings > Orchestration** to unlock multi-agent orchestration directly from your dashboard.
 
 ## Quick Start
 
